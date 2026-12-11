@@ -54,8 +54,8 @@ function fb_admin_css(): void {
 .fba-btn { display: inline-flex; align-items: center; justify-content: center; gap: .42rem; border: 1px solid var(--adam-border); background: var(--adam-card); color: var(--adam-text); border-radius: 9px; padding: .42rem .85rem; font-size: .8rem; font-weight: 600; cursor: pointer; text-decoration: none; transition: all .18s; font-family: inherit; }
 .fba-btn svg { width: 15px; height: 15px; flex: 0 0 15px; }
 .fba-btn:hover { border-color: var(--adam-accent); color: var(--adam-accent); }
-.fba-btn.primary { background: var(--adam-accent); border-color: var(--adam-accent); color: #fff; }
-.fba-btn.primary:hover { filter: brightness(1.08); color: #fff; }
+.fba-btn.primary { background: var(--adam-primary-gradient, var(--adam-primary, #dc2626)); border-color: var(--adam-primary, #dc2626); color: var(--adam-on-primary, #fff); }
+.fba-btn.primary:hover { background: var(--adam-primary-gradient-hover, var(--adam-primary-600, #b91c1c)); color: var(--adam-on-primary, #fff); }
 .fba-btn.danger:hover { border-color: var(--adam-danger); color: var(--adam-danger); }
 .fba-btn.sm { padding: .28rem .6rem; font-size: .74rem; }
 .fba-card { background: var(--adam-card); border: 1px solid var(--adam-border); border-radius: 14px; padding: 1.1rem 1.3rem; margin-bottom: 1rem; }
@@ -84,7 +84,7 @@ function fb_admin_css(): void {
 .fba-pager { display: flex; gap: .35rem; align-items: center; justify-content: center; margin-top: 1.1rem; flex-wrap: wrap; }
 .fba-pager a, .fba-pager span { min-width: 30px; text-align: center; padding: .32rem .55rem; border-radius: 8px; border: 1px solid var(--adam-border); text-decoration: none; font-size: .78rem; color: var(--adam-text); }
 .fba-pager a:hover { border-color: var(--adam-accent); }
-.fba-pager span.cur { background: var(--adam-accent); border-color: var(--adam-accent); color: #fff; font-weight: 700; }
+.fba-pager span.cur { background: var(--adam-primary-gradient, var(--adam-primary, #dc2626)); border-color: var(--adam-primary, #dc2626); color: var(--adam-on-primary, #fff); font-weight: 700; }
 .fba-overlay { position: fixed; inset: 0; background: rgba(10 20 15 / .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
 .fba-modal { background: var(--adam-card); border: 1px solid var(--adam-border); border-radius: 16px; max-width: 660px; width: 100%; max-height: 88vh; overflow-y: auto; box-shadow: 0 30px 80px rgba(0 0 0 / .35); }
 .fba-modal-head { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.3rem; border-bottom: 1px solid var(--adam-border); position: sticky; top: 0; background: var(--adam-card); z-index: 1; }
@@ -286,7 +286,7 @@ function fb_admin_css(): void {
 .fba-pager { display: flex; gap: .3rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
 .fba-pager a, .fba-pager span { border: 1px solid var(--adam-border); border-radius: 7px; padding: .25rem .55rem; font-size: .8rem; text-decoration: none; color: var(--adam-text); }
 .fba-pager a:hover { border-color: var(--adam-accent); }
-.fba-pager .cur { background: var(--adam-accent); border-color: var(--adam-accent); color: #fff; }
+.fba-pager .cur { background: var(--adam-primary-gradient, var(--adam-primary, #dc2626)); border-color: var(--adam-primary, #dc2626); color: var(--adam-on-primary, #fff); }
 </style>
 <script>
 (function () {

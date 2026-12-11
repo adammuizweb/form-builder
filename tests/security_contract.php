@@ -8,7 +8,7 @@ $permissions = array_column($manifest['permissions'] ?? [], null, 'key');
 $composer = json_decode((string)file_get_contents($root . '/composer.json'), true, 32, JSON_THROW_ON_ERROR);
 $lock = json_decode((string)file_get_contents($root . '/composer.lock'), true, 64, JSON_THROW_ON_ERROR);
 $lockedPackages = array_column($lock['packages'] ?? [], 'version', 'name');
-$check(($manifest['version'] ?? null) === '2.4.2' && ($manifest['requires']['jyavani'] ?? null) === '>=2.3.140' && ($manifest['store']['url'] ?? null) === 'https://jyavani.com/plugin-store', 'release identity, Core requirement, and Store endpoint are exact');
+$check(($manifest['version'] ?? null) === '2.4.4' && ($manifest['requires']['jyavani'] ?? null) === '>=2.3.140' && ($manifest['store']['url'] ?? null) === 'https://jyavani.com/plugin-store', 'release identity, Core requirement, and Store endpoint are exact');
 $check(in_array('content-editor', $manifest['dependencies']['js'] ?? [], true), 'upload descriptions declare the Core content-editor dependency');
 $staticCopies = array_column($manifest['static']['copy'] ?? [], 'to', 'from');
 $check(($staticCopies['public/proof.js'] ?? null) === 'static/plugins/form-builder/proof.js', 'submission proof generator publishes only in the plugin-owned static namespace');
@@ -53,6 +53,13 @@ $publicHelpers = (string)file_get_contents($root . '/public/_helpers.php');
 $publicRenderer = (string)file_get_contents($root . '/public/render.php');
 $proofScript = (string)file_get_contents($root . '/public/proof.js');
 $plugin = (string)file_get_contents($root . '/plugin.php');
+$adminUi = (string)file_get_contents($root . '/admin/_ui.php');
+$visualBuilder = (string)file_get_contents($root . '/admin/visual-builder.php');
+$check(str_contains($adminUi, 'var(--adam-primary-gradient')
+    && str_contains($adminUi, 'var(--adam-on-primary')
+    && str_contains($visualBuilder, 'var(--adam-primary-gradient')
+    && str_contains($visualBuilder, 'var(--adam-on-primary')
+    && !str_contains($adminUi, '.fba-btn.primary { background: var(--adam-accent);'), 'admin primary controls use Adiwira light and dark theme tokens');
 $check(!preg_match('/(?<!jy_)mail\s*\(/', $submit) && strpos($submit, '$pdo->commit()') < strpos($submit, 'jy_mail_send'), 'Core mail executes only after persistence');
 $check(!str_contains($submit, 'HTTP_X_FORWARDED_FOR') && str_contains($submit, 'do_action_isolated'), 'submission path retains trusted IP and isolated observer contracts');
 $check(substr_count($submit, 'fb_success_redirect($pdo, $return, $form,') === 4

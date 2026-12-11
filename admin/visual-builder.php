@@ -136,7 +136,7 @@ fb_admin_css();
 .fbv-canvas-tools { display: flex; align-items: center; justify-content: space-between; gap: .7rem; max-width: var(--fbv-canvas-width); margin: 0 auto .65rem; transition: max-width .25s ease; }
 .fbv-devices { display: inline-flex; gap: .2rem; padding: .2rem; border: 1px solid var(--adam-border); border-radius: 10px; background: var(--adam-card); }
 .fbv-device { border: 0; border-radius: 7px; padding: .35rem .6rem; background: transparent; color: var(--adam-muted); font: inherit; font-size: .73rem; cursor: pointer; }
-.fbv-device.is-active { background: var(--adam-accent); color: #fff; }
+.fbv-device.is-active { background: var(--adam-primary-gradient, var(--adam-primary, #dc2626)); color: var(--adam-on-primary, #fff); }
 .fbv-count { color: var(--adam-muted); font-size: .73rem; }
 .fbv-canvas-shell { width: 100%; max-width: var(--fbv-canvas-width); min-height: 500px; margin: 0 auto; padding: clamp(1rem, 3vw, 2.2rem); border: 1px solid var(--adam-border); border-radius: 18px; background: #eef3ef; box-shadow: 0 22px 60px rgba(17 40 25 / .11); transition: max-width .25s ease; }
 .fbv-canvas-shell[data-device="mobile"] { max-width: 430px; }

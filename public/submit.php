@@ -31,6 +31,8 @@ if (!is_string($_POST['fb_slug'] ?? null) || trim($_POST['fb_slug']) !== (string
 
 $settings = fb_form_settings($form);
 [$localizedForm, $settings] = fb_localized_form($form, $settings);
+$scheduleStatus = fb_form_schedule_status($settings);
+if ($scheduleStatus !== 'open') $fail(fb_form_schedule_message($settings, $scheduleStatus));
 $ctx = fb_public_ctx($pdo);
 if (!is_string($_POST['csrf_token'] ?? null) || !fb_csrf_check('', $_POST['csrf_token'])) $fail(fb_message($settings, 'security_invalid'));
 if (!is_string($_POST['fb_website'] ?? null) || trim($_POST['fb_website']) !== '') $fail(fb_message($settings, 'spam'), 400);
@@ -48,6 +50,8 @@ $form = fb_get_form($pdo, (int)$formId);
 if ($form === null || !empty($form['deleted_at']) || ($form['status'] ?? '') !== 'active' || trim((string)($_POST['fb_slug'] ?? '')) !== (string)$form['slug']) $fail(fb_message($settings, 'form_unavailable'));
 fb_recover_storage_trash($pdo, fb_files_base_dir($form), 5, (int)$formId, true);
 $settings = fb_form_settings($form);
+$scheduleStatus = fb_form_schedule_status($settings);
+if ($scheduleStatus !== 'open') $fail(fb_form_schedule_message($settings, $scheduleStatus));
 $fields = fb_flat_fields(fb_get_fields($pdo, (int)$formId, false));
 $localizedFields = [];
 foreach ($fields as $field) $localizedFields[] = fb_localized_field($field, $settings);

@@ -599,6 +599,8 @@ function fb_default_settings(): array {
         'rate_max'        => 10,
         'rate_window'     => 3600,
         'min_fill_seconds'=> 2,
+        'open_at_utc'     => '',
+        'close_at_utc'    => '',
         'notify_email'    => '',
         'confirmation_email_field' => '',
         'reply_to_email_field' => '',
@@ -620,6 +622,9 @@ function fb_form_settings(array $form): array {
     $s['rate_max'] = max(1, min(10000, (int)$s['rate_max']));
     $s['rate_window'] = max(60, min(604800, (int)$s['rate_window']));
     $s['min_fill_seconds'] = max(0, min(30, (int)($s['min_fill_seconds'] ?? 2)));
+    foreach (['open_at_utc', 'close_at_utc'] as $scheduleKey) {
+        $s[$scheduleKey] = is_string($s[$scheduleKey] ?? null) ? trim($s[$scheduleKey]) : '';
+    }
     $s['success_message_case'] = in_array(($s['success_message_case'] ?? ''), ['preserve', 'upper'], true) ? $s['success_message_case'] : 'preserve';
     $s['success_detail_template'] = is_string($s['success_detail_template'] ?? null) ? trim(mb_substr($s['success_detail_template'], 0, 2000)) : '';
     $s['success_detail_field'] = is_string($s['success_detail_field'] ?? null) && preg_match('/\A[a-z0-9][a-z0-9_]{0,79}\z/', $s['success_detail_field']) === 1 ? $s['success_detail_field'] : '';
@@ -629,6 +634,62 @@ function fb_form_settings(array $form): array {
     $s['workflow_statuses'] = $statuses ?: ['submitted', 'reviewing', 'accepted', 'rejected', 'archived'];
     if (!in_array('submitted', $s['workflow_statuses'], true)) array_unshift($s['workflow_statuses'], 'submitted');
     return $s;
+}
+
+function fb_schedule_parse_utc(mixed $value): ?DateTimeImmutable {
+    if (!is_string($value) || trim($value) === '') return null;
+    $value = trim($value);
+    $date = function_exists('app_parse_utc_mysql')
+        ? app_parse_utc_mysql($value)
+        : DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new DateTimeZone('UTC'));
+    return $date instanceof DateTimeImmutable && $date->format('Y-m-d H:i:s') === $value
+        ? $date->setTimezone(new DateTimeZone('UTC'))
+        : null;
+}
+
+function fb_schedule_local_to_utc(mixed $value): ?string {
+    if (!is_string($value) || trim($value) === '') return null;
+    $value = trim($value);
+    $date = function_exists('app_parse_site_datetime_local')
+        ? app_parse_site_datetime_local($value)
+        : DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $value, new DateTimeZone(date_default_timezone_get()));
+    if (!$date instanceof DateTimeImmutable || $date->format('Y-m-d\TH:i') !== $value) return null;
+    return function_exists('app_site_datetime_to_utc_mysql')
+        ? app_site_datetime_to_utc_mysql($date)
+        : $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+}
+
+function fb_schedule_input_value(mixed $value): string {
+    $date = fb_schedule_parse_utc($value);
+    if (!$date) return '';
+    $date = function_exists('app_timezone') ? $date->setTimezone(app_timezone()) : $date;
+    return $date->format('Y-m-d\TH:i');
+}
+
+function fb_schedule_display_value(mixed $value): string {
+    $date = fb_schedule_parse_utc($value);
+    if (!$date) return '';
+    $date = function_exists('app_timezone') ? $date->setTimezone(app_timezone()) : $date;
+    return $date->format('d-m-Y H:i');
+}
+
+function fb_form_schedule_status(array $settings, ?DateTimeImmutable $now = null): string {
+    $openRaw = trim((string)($settings['open_at_utc'] ?? ''));
+    $closeRaw = trim((string)($settings['close_at_utc'] ?? ''));
+    $open = fb_schedule_parse_utc($openRaw);
+    $close = fb_schedule_parse_utc($closeRaw);
+    if (($openRaw !== '' && !$open) || ($closeRaw !== '' && !$close)) return 'invalid';
+    if ($open && $close && $open >= $close) return 'invalid';
+    $now ??= function_exists('app_now_utc') ? app_now_utc() : new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    if ($open && $now < $open) return 'not_open';
+    if ($close && $now >= $close) return 'closed';
+    return 'open';
+}
+
+function fb_form_schedule_message(array $settings, string $status): string {
+    if ($status === 'not_open') return fb_message($settings, 'form_not_open', ['datetime' => fb_schedule_display_value($settings['open_at_utc'] ?? '')]);
+    if ($status === 'closed') return fb_message($settings, 'form_closed', ['datetime' => fb_schedule_display_value($settings['close_at_utc'] ?? '')]);
+    return fb_message($settings, 'form_unavailable');
 }
 
 function fb_success_value_field(array $fields, string $key): ?array {

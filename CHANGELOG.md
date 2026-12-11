@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.4 - 2026-12-11
+
+- Use Adiwira light and dark theme tokens for primary Form Builder controls, pager states, and Visual Builder device selection.
+
+## 2.4.3 - 2026-12-11
+
+- Add optional site-timezone opening and closing schedules for public forms.
+- Hide scheduled forms outside their availability window and recheck the window during submission.
+- Validate schedule ordering and preserve schedule instants as UTC in portable definitions.
+
 ## 2.4.1 - 2026-10-06
 
 - Reorganize Visual Builder around an accent-aware, collapsible Layout summary with clearer row and column controls.

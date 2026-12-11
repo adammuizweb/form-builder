@@ -67,6 +67,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 
     if ($act === 'save_submission') {
+        $openAtInput = trim((string)($_POST['open_at'] ?? ''));
+        $closeAtInput = trim((string)($_POST['close_at'] ?? ''));
+        $openAtUtc = fb_schedule_local_to_utc($openAtInput);
+        $closeAtUtc = fb_schedule_local_to_utc($closeAtInput);
+        if (($openAtInput !== '' && $openAtUtc === null) || ($closeAtInput !== '' && $closeAtUtc === null)) {
+            echo '<div class="fba-empty">Opening and closing times must be valid date and time values.</div>';
+            return;
+        }
+        if ($openAtUtc !== null && $closeAtUtc !== null && $openAtUtc >= $closeAtUtc) {
+            echo '<div class="fba-empty">The opening time must be before the closing time.</div>';
+            return;
+        }
         $settings['submit_label'] = trim((string)($_POST['submit_label'] ?? 'Submit')) ?: 'Submit';
         $successMessage = $_POST['success_message'] ?? '';
         $settings['success_message'] = is_string($successMessage) ? trim(mb_substr($successMessage, 0, 4000)) : '';
@@ -93,6 +105,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $statuses = array_values(array_unique(array_filter(array_map(static fn(string $v): string => strtolower(trim($v)), explode(',', (string)($_POST['workflow_statuses'] ?? ''))), static fn(string $v): bool => preg_match('/\A[a-z][a-z0-9_-]{0,39}\z/', $v) === 1)));
         $settings['workflow_statuses'] = $statuses ?: fb_default_settings()['workflow_statuses'];
         $settings['min_fill_seconds'] = max(0, min(30, (int)($_POST['min_fill_seconds'] ?? 2)));
+        $settings['open_at_utc'] = $openAtUtc ?? '';
+        $settings['close_at_utc'] = $closeAtUtc ?? '';
         $settings['show_total'] = !empty($_POST['show_total']) ? '1' : '0';
         $settings['total_label'] = trim((string)($_POST['total_label'] ?? 'Total')) ?: 'Total';
         $currencyCode = strtoupper(trim((string)($_POST['currency_code'] ?? 'USD')));
@@ -227,6 +241,12 @@ $allUsers = $pdo->query("SELECT id, name, email, role FROM `users` WHERE is_dele
         <div class="fba-field"><label>Reply-to email field</label><select name="reply_to_email_field"><option value="">Default</option><?php foreach ($inputFields as $ef) if ($ef['type'] === 'email'): ?><option value="<?= htmlspecialchars($ef['field_key'], ENT_QUOTES) ?>" <?= $settings['reply_to_email_field'] === $ef['field_key'] ? 'selected' : '' ?>><?= htmlspecialchars($ef['label'], ENT_QUOTES) ?></option><?php endif; ?></select></div>
         <div class="fba-field"><label>Minimum fill time (seconds)</label><input type="number" min="0" max="30" name="min_fill_seconds" value="<?= (int)$settings['min_fill_seconds'] ?>"></div>
       </div>
+      <div class="fba-sec">Availability Schedule</div>
+      <div class="fba-row2">
+        <div class="fba-field"><label>Open date and time</label><input type="datetime-local" name="open_at" value="<?= htmlspecialchars(fb_schedule_input_value($settings['open_at_utc']), ENT_QUOTES) ?>"><div class="fba-hint">Optional. The form stays closed before this time.</div></div>
+        <div class="fba-field"><label>Close date and time</label><input type="datetime-local" name="close_at" value="<?= htmlspecialchars(fb_schedule_input_value($settings['close_at_utc']), ENT_QUOTES) ?>"><div class="fba-hint">Optional. The form closes at this time.</div></div>
+      </div>
+      <div class="fba-hint">Times use the site timezone: <?= htmlspecialchars(function_exists('app_timezone_id') ? app_timezone_id() : date_default_timezone_get(), ENT_QUOTES) ?>. Leave both fields empty to keep the form open whenever its status is Active.</div>
       <div class="fba-field"><label>Workflow statuses (comma-separated)</label><input type="text" name="workflow_statuses" value="<?= htmlspecialchars(implode(',', $settings['workflow_statuses']), ENT_QUOTES) ?>"></div>
       <div class="fba-checks" style="margin:.3rem 0 .8rem">
         <label class="fba-check"><input type="checkbox" name="recaptcha" value="1" <?= $settings['recaptcha'] === '1' ? 'checked' : '' ?>> Enable reCAPTCHA v2 checkbox</label>

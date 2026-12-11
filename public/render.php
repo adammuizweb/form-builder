@@ -149,6 +149,7 @@ function fb_render_form(PDO $pdo, array $form): string {
     $recaptchaEnabled = $recaptchaKeys['sitekey'] !== '' && $recaptchaKeys['secret'] !== '';
     $locale = fb_locale();
     [$form, $settings] = fb_localized_form($form, $settings);
+    $scheduleStatus = fb_form_schedule_status($settings);
     $unsafeCode = ($settings['unsafe_code_enabled'] ?? false) === true;
     static $instances = 0;
     $instance = 'i' . (++$instances);
@@ -394,6 +395,9 @@ function fb_render_form(PDO $pdo, array $form): string {
   <div class="fb-title"><?= fb_h($form['title']) ?></div>
   <?php if (!empty($form['description'])): ?><div class="fb-desc"><?= nl2br(fb_h($form['description'])) ?></div><?php endif; ?>
 
+  <?php if ($scheduleStatus !== 'open'): ?>
+    <div class="fb-flash-err"><?= fb_h(fb_form_schedule_message($settings, $scheduleStatus)) ?></div>
+  <?php else: ?>
   <form method="post" action="/form-submit/" enctype="multipart/form-data" data-fb-form="<?= fb_h($slug) ?>" novalidate>
     <input type="hidden" name="fb_form_id" value="<?= $formId ?>">
     <input type="hidden" name="fb_slug" value="<?= fb_h($slug) ?>">
@@ -437,6 +441,7 @@ function fb_render_form(PDO $pdo, array $form): string {
 
     <button type="submit" class="fb-submit" data-fb-submit><?= fb_h($settings['submit_label']) ?></button>
   </form>
+  <?php endif; ?>
 <?php endif; ?>
 </div>
 
