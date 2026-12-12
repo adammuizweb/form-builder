@@ -244,6 +244,16 @@ function fb_visual_load_draft(PDO $pdo, int $formId, ?int $actorId, bool $allowU
         if (!is_array($row)) throw new RuntimeException('Unable to initialize Visual Builder draft.');
         $draftDefinition = fb_visual_attach_field_identities($pdo, $formId, fb_definition_decode((string)$row['definition_json']));
         $row['definition_json'] = fb_visual_definition_json($draftDefinition);
+        $currentHash = fb_visual_definition_hash($current);
+        if (!hash_equals((string)$row['published_sha256'], $currentHash)
+            && hash_equals(fb_visual_definition_hash($draftDefinition), $currentHash)) {
+            $nextRevision = (int)$row['revision'] + 1;
+            $repair = $pdo->prepare('UPDATE fb_builder_drafts SET definition_json=?,revision=?,published_sha256=?,updated_by=?,updated_at=NOW() WHERE form_id=? AND revision=?');
+            $repair->execute([$row['definition_json'],$nextRevision,$currentHash,$actorId,$formId,(int)$row['revision']]);
+            if ($repair->rowCount() !== 1) throw new UnexpectedValueException('Draft changed in another session.');
+            $row['revision'] = $nextRevision;
+            $row['published_sha256'] = $currentHash;
+        }
         $response = fb_visual_draft_response($row, $current, $allowUnsafeCode);
         $pdo->commit();
         return $response;
@@ -253,6 +263,31 @@ function fb_visual_load_draft(PDO $pdo, int $formId, ?int $actorId, bool $allowU
     } finally {
         fb_release_form_mutation_lock($pdo, $mutationLock);
     }
+}
+
+function fb_visual_sync_availability_draft_already_locked(PDO $pdo, int $formId, array $before, array $after, ?int $actorId): void {
+    if (!$pdo->inTransaction()) throw new LogicException('Availability draft synchronization requires a transaction.');
+    $select = $pdo->prepare('SELECT definition_json,revision,published_sha256 FROM fb_builder_drafts WHERE form_id=? FOR UPDATE');
+    $select->execute([$formId]);
+    $row = $select->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) return;
+
+    $definition = fb_definition_decode((string)$row['definition_json']);
+    $definition['form']['status'] = (string)$after['form']['status'];
+    foreach (['open_at_utc', 'close_at_utc'] as $key) {
+        $definition['form']['settings'][$key] = (string)($after['form']['settings'][$key] ?? '');
+    }
+    $definitionJson = fb_visual_definition_json($definition);
+    $publishedHash = (string)$row['published_sha256'];
+    $beforeHash = fb_visual_definition_hash($before);
+    if (hash_equals($publishedHash, $beforeHash)) $publishedHash = fb_visual_definition_hash($after);
+    if (hash_equals($definitionJson, (string)$row['definition_json'])
+        && hash_equals($publishedHash, (string)$row['published_sha256'])) return;
+
+    $revision = (int)$row['revision'];
+    $update = $pdo->prepare('UPDATE fb_builder_drafts SET definition_json=?,revision=?,published_sha256=?,updated_by=?,updated_at=NOW() WHERE form_id=? AND revision=?');
+    $update->execute([$definitionJson,$revision + 1,$publishedHash,$actorId,$formId,$revision]);
+    if ($update->rowCount() !== 1) throw new UnexpectedValueException('Draft changed in another session.');
 }
 
 function fb_visual_save_draft(PDO $pdo, int $formId, array|string $input, int $expectedRevision, ?int $actorId, bool $allowUnsafeCode): array {
@@ -295,7 +330,11 @@ function fb_visual_save_draft(PDO $pdo, int $formId, array|string $input, int $e
 function fb_visual_replace_canonical(PDO $pdo, int $formId, array $definition): void {
     $definition = fb_definition_decode($definition);
     $form = $definition['form'];
-    $form['status'] = 'active';
+    $storedStatusQuery = $pdo->prepare('SELECT status FROM fb_forms WHERE id = ? LIMIT 1');
+    $storedStatusQuery->execute([$formId]);
+    $storedStatus = (string)$storedStatusQuery->fetchColumn();
+    $publishedStatus = $storedStatus === 'closed' ? 'closed' : 'active';
+    $form['status'] = $publishedStatus;
     $conflict = $pdo->prepare('SELECT id FROM fb_forms WHERE slug = ? AND id <> ? LIMIT 1 FOR UPDATE');
     $conflict->execute([$form['slug'], $formId]);
     if ($conflict->fetchColumn() !== false) throw new InvalidArgumentException('The draft slug is already in use.');
@@ -305,7 +344,7 @@ function fb_visual_replace_canonical(PDO $pdo, int $formId, array $definition): 
     fb_assert_capacity_configuration($pdo, $formId, fb_flat_fields($currentFields), $form['fields']);
     $settings = array_merge(fb_default_settings(), fb_definition_safe_settings($form['settings'] ?? []));
     $pdo->prepare('UPDATE fb_forms SET slug=?,title=?,description=?,status=?,settings_json=?,css=?,js=?,updated_at=NOW() WHERE id=?')
-        ->execute([$form['slug'],trim($form['title']),trim($form['description']) ?: null,'active',fb_json_encode($settings),$form['css'] !== '' ? $form['css'] : null,$form['js'] !== '' ? $form['js'] : null,$formId]);
+        ->execute([$form['slug'],trim($form['title']),trim($form['description']) ?: null,$publishedStatus,fb_json_encode($settings),$form['css'] !== '' ? $form['css'] : null,$form['js'] !== '' ? $form['js'] : null,$formId]);
     $currentByKey = [];
     $currentByIdentity = [];
     foreach ($currentFields as $currentField) {
@@ -367,9 +406,9 @@ function fb_visual_publish_draft(PDO $pdo, int $formId, int $expectedRevision, ?
         if (!hash_equals((string)$row['published_sha256'], fb_visual_definition_hash($current))) throw new UnexpectedValueException('Classic Builder changed this form. Reload its version before publishing.');
         $definition = fb_definition_decode((string)$row['definition_json']);
         if (!$allowUnsafeCode && !hash_equals(fb_visual_protected_code_hash($current), fb_visual_protected_code_hash($definition))) throw new DomainException('Unsafe-code permission is required to publish protected content changes.');
-        $definition['form']['status'] = 'active';
+        $definition['form']['status'] = $formStatus === 'closed' ? 'closed' : 'active';
         $draftSettings = array_merge(fb_default_settings(), fb_definition_safe_settings($definition['form']['settings'] ?? []));
-        if ($draftSettings['recaptcha'] === '1') {
+        if ($definition['form']['status'] === 'active' && $draftSettings['recaptcha'] === '1') {
             $recaptchaLock = fb_acquire_recaptcha_config_lock($pdo);
             if (!fb_recaptcha_configured($pdo, true)) throw new UnexpectedValueException('Configure both global reCAPTCHA keys before publishing this form.');
         }

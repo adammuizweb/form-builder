@@ -1,12 +1,15 @@
 <?php
 declare(strict_types=1);
 
+putenv('TZ=UTC');
+date_default_timezone_set('UTC');
+
 $root = realpath(dirname(__DIR__));
 if ($root === false) throw new RuntimeException('Package root unavailable.');
 $manifest = json_decode((string)file_get_contents($root . '/plugin.json'), true, 32, JSON_THROW_ON_ERROR);
-if (($manifest['name'] ?? '') !== 'form-builder' || ($manifest['version'] ?? '') !== '2.4.4') throw new RuntimeException('Unexpected release manifest.');
-if (!class_exists('ZipArchive')) throw new RuntimeException('PHP zip extension is required to build the package.');
-$output = $argv[1] ?? (dirname($root) . '/form-builder-2.4.4.zip');
+if (($manifest['name'] ?? '') !== 'form-builder' || ($manifest['version'] ?? '') !== '2.4.10') throw new RuntimeException('Unexpected release manifest.');
+if (!class_exists('ZipArchive') || !method_exists(ZipArchive::class, 'setMtimeName') || !method_exists(ZipArchive::class, 'setExternalAttributesName')) throw new RuntimeException('A reproducible PHP zip runtime is required to build the package.');
+$output = $argv[1] ?? (dirname($root) . '/form-builder-2.4.10.zip');
 $temporary = $output . '.tmp-' . bin2hex(random_bytes(4));
 $files = [];
 $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
@@ -22,7 +25,10 @@ if ($zip->open($temporary, ZipArchive::CREATE | ZipArchive::EXCL) !== true) thro
 foreach ($files as $relative => $path) {
     $name = str_replace(DIRECTORY_SEPARATOR, '/', $relative);
     if (!$zip->addFile($path, $name)) throw new RuntimeException('Cannot add ' . $relative);
-    if (method_exists($zip, 'setMtimeName')) $zip->setMtimeName($name, 946684800);
+    if (!$zip->setMtimeName($name, 946684800)
+        || !$zip->setExternalAttributesName($name, ZipArchive::OPSYS_UNIX, 0100644 << 16)) {
+        throw new RuntimeException('Cannot normalize ' . $relative);
+    }
 }
 $zip->close();
 if (!rename($temporary, $output)) { @unlink($temporary); throw new RuntimeException('Cannot publish package.'); }

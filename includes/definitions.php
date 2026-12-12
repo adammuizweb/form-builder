@@ -8,10 +8,30 @@ const FB_JSON_FLAGS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THR
 function fb_json_encode(mixed $value): string { return json_encode($value, FB_JSON_FLAGS); }
 
 function fb_public_message_defaults(string $locale): array {
+    $currentLocale = fb_normalize_locale($locale) ?? 'en';
+    $translate = static fn(string $text): string => function_exists('__') && $currentLocale === fb_locale() ? (string)__($text) : $text;
     $defaults = [
             'default_submit'=>'Submit','default_success'=>'Thank you! Your submission has been received.','select_placeholder'=>'-- Select --','option_full_suffix'=>'Full','dropzone_prompt'=>'Drop file here or click to browse','max_size'=>'Max {size} MB','choose_image'=>'Please choose an image file','file_too_large'=>'File too large ({size})','ready_to_upload'=>'{size} - ready to upload','submitting'=>'Submitting...','generic_error'=>'Submission failed. Please check your input.','success_heading'=>'Application received','reference_label'=>'Reference','service_unavailable'=>'Service unavailable','method_not_allowed'=>'Method not allowed','request_too_large'=>'Request too large','invalid_request'=>'Invalid request','form_unavailable'=>'This form is not accepting submissions.','invalid_form'=>'Invalid form reference.','security_invalid'=>'Security token invalid. Please reload and try again.','spam'=>'Spam detected.','wait'=>'Please wait before submitting.','invalid_submission_key'=>'Invalid submission key.','captcha_failed'=>'reCAPTCHA verification failed.','rate_limited'=>'Too many submissions. Please try again later.','save_failed'=>'Submission could not be saved. Please try again.','required'=>'{field} is required','invalid_option'=>'{field} has an invalid option','option_full'=>'{field}: {option} is full','invalid_input'=>'{field} has invalid input','invalid_email'=>'{field} must be a valid email','invalid_phone'=>'{field} must be a valid phone number','invalid_number'=>'{field} must be a number','number_min'=>'{field} must be at least {min}','number_max'=>'{field} must be at most {max}','invalid_date'=>'{field} must be a valid YYYY-MM-DD date','invalid_format'=>'{field} has an invalid format','too_long'=>'{field} is too long (max {max} characters)','date_after'=>'{field} must be after {other}','date_before'=>'{field} must be before {other}','upload_failed'=>'{field} upload failed','upload_invalid'=>'{field} upload is invalid','file_too_large_server'=>'{field} exceeds the {size} MB limit','extension_not_allowed'=>'{field}: file type .{extension} is not allowed','mime_mismatch'=>'{field} content does not match its extension','extension_size'=>'{field} exceeds the limit for .{extension}','invalid_image'=>'{field} is not a valid image','file_store_failed'=>'{field} could not be stored','upload_storage_unavailable'=>'Upload storage is unavailable','upload_finalize_failed'=>'An upload could not be finalized'
         ];
-    $defaults += ['form_not_open' => 'This form will open on {datetime}.', 'form_closed' => 'This form closed on {datetime}.'];
+    $defaults['form_unavailable'] = $translate($defaults['form_unavailable']);
+    $defaults += [
+        'form_not_open' => $translate('This form will open on {datetime}.'),
+        'form_closed' => $translate('This form closed on {datetime}.'),
+        'form_opens_in' => $translate('This form opens in {time}.'),
+        'form_open_refresh' => $translate('This form is open. Refresh when you are ready to begin.'),
+        'form_closes_on' => $translate('This form closes on {datetime}.'),
+        'form_closes_in' => $translate('This form closes in {time}.'),
+        'form_closes_soon' => $translate('Closing soon: {time} remaining.'),
+        'form_closing_soon' => $translate('This form closes in less than five minutes.'),
+        'form_opening' => $translate('The form is opening...'),
+        'form_closed_during_entry' => $translate('This form is now closed. Your entries remain visible, but they can no longer be submitted.'),
+        'form_closed_submit' => $translate('Form closed'),
+        'refresh_form' => $translate('Refresh now'),
+        'countdown_days' => $translate('{value}d'),
+        'countdown_hours' => $translate('{value}h'),
+        'countdown_minutes' => $translate('{value}m'),
+        'countdown_seconds' => $translate('{value}s'),
+    ];
     $defaults += [
         'country_search' => 'Search countries',
         'country_placeholder' => '-- Select a country --',
@@ -98,17 +118,37 @@ function fb_definition_decode(string|array $definition): array {
     if (isset($definition['definition_id']) && (!is_string($definition['definition_id']) || preg_match('/\A[a-f0-9]{64}\z/', $definition['definition_id']) !== 1)) throw new InvalidArgumentException('Invalid definition id.');
     $form = $definition['form'];
     if (!is_array($form) || array_diff(array_keys($form), ['slug','title','description','status','settings','css','js','fields']) !== []) throw new InvalidArgumentException('Invalid form contract.');
+    $types = fb_field_types();
+    $legacyCloses = [];
+    if (is_array($form['fields'] ?? null)) foreach ($form['fields'] as $fieldIndex => $field) {
+        if (!is_array($field) || !is_array($field['settings'] ?? null) || !array_key_exists('close_form_date', $field['settings'])) continue;
+        if (empty($field['hidden']) && empty($types[(string)($field['type'] ?? '')]['container'])) {
+            $closeAt = fb_legacy_close_form_date_to_utc($field['settings']['close_form_date']);
+            if ($closeAt === null) throw new InvalidArgumentException('Invalid close form date.');
+            $legacyCloses[] = $closeAt;
+        }
+        unset($definition['form']['fields'][$fieldIndex]['settings']['close_form_date']);
+    }
+    if ($legacyCloses !== []) {
+        if (!is_array($form['settings'] ?? null)) throw new InvalidArgumentException('Invalid form settings.');
+        $currentClose = $form['settings']['close_at_utc'] ?? '';
+        if ($currentClose !== '' && (!is_string($currentClose) || fb_schedule_parse_utc($currentClose) === null)) throw new InvalidArgumentException('Invalid form schedule.');
+        if (is_string($currentClose) && $currentClose !== '') $legacyCloses[] = $currentClose;
+        sort($legacyCloses, SORT_STRING);
+        $definition['form']['settings']['close_at_utc'] = $legacyCloses[0];
+    }
+    $form = $definition['form'];
     $slug = fb_definition_text($form['slug'] ?? null, 80, 'Invalid form slug.', false);
     if (preg_match('/\A[a-z0-9][a-z0-9_-]{0,79}\z/', $slug) !== 1) throw new InvalidArgumentException('Invalid form slug.');
     fb_definition_text($form['title'] ?? null, 255, 'Invalid form title.', false);
     fb_definition_text($form['description'] ?? '', 10000, 'Invalid form description.');
     fb_definition_text($form['css'] ?? '', 100000, 'Invalid form CSS.');
     fb_definition_text($form['js'] ?? '', 100000, 'Invalid form JavaScript.');
-    if (!in_array($form['status'] ?? null, ['draft','active','archived'], true)) throw new InvalidArgumentException('Invalid form status.');
+    if (!in_array($form['status'] ?? null, ['draft','active','closed','archived'], true)) throw new InvalidArgumentException('Invalid form status.');
     $fields = $form['fields'] ?? null;
     if (!is_array($fields) || !array_is_list($fields) || count($fields) > 300) throw new InvalidArgumentException('Invalid field list.');
 
-    $types = fb_field_types(); $byKey = []; $optionValues = []; $capacityOptionCount = 0;
+    $byKey = []; $optionValues = []; $capacityOptionCount = 0;
     foreach ($fields as $field) {
         $allowedKeys = ['key','parent','type','label','placeholder','help','required','width','order','hidden','options','validation','settings','identity'];
         if (!is_array($field) || array_diff(array_keys($field), $allowedKeys) !== []) throw new InvalidArgumentException('Invalid field contract.');

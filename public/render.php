@@ -149,12 +149,19 @@ function fb_render_form(PDO $pdo, array $form): string {
     $recaptchaEnabled = $recaptchaKeys['sitekey'] !== '' && $recaptchaKeys['secret'] !== '';
     $locale = fb_locale();
     [$form, $settings] = fb_localized_form($form, $settings);
-    $scheduleStatus = fb_form_schedule_status($settings);
     $unsafeCode = ($settings['unsafe_code_enabled'] ?? false) === true;
     static $instances = 0;
     $instance = 'i' . (++$instances);
     $tree = fb_get_tree($pdo, $formId);
     $allFields = fb_flat_fields(fb_get_fields($pdo, $formId, false));
+    $scheduleStatus = ($form['status'] ?? '') === 'closed' ? 'closed' : fb_form_schedule_status($settings);
+    $scheduleOpen = fb_schedule_parse_utc($settings['open_at_utc'] ?? '');
+    $scheduleClose = fb_schedule_parse_utc($settings['close_at_utc'] ?? '');
+    $serverNow = function_exists('app_now_utc') ? app_now_utc() : new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    if (!$serverNow instanceof DateTimeImmutable) $serverNow = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $serverNowMs = $serverNow->getTimestamp() * 1000;
+    $scheduleOpenMs = $scheduleOpen ? $scheduleOpen->getTimestamp() * 1000 : null;
+    $scheduleCloseMs = $scheduleClose ? $scheduleClose->getTimestamp() * 1000 : null;
     $ctx = fb_public_ctx($pdo);
     $self = fb_safe_return_url((string)($_SERVER['REQUEST_URI'] ?? '/'));
 
@@ -344,8 +351,13 @@ function fb_render_form(PDO $pdo, array $form): string {
 .fb-submit { width: 100%; margin-top: 1rem; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border: none; cursor: pointer; font: inherit; font-size: 1rem; font-weight: 700; color: var(--fb-on-accent, #fff); background: linear-gradient(135deg, var(--fb-accent), var(--fb-accent-deep)); border-radius: var(--fb-radius); padding: .9rem 1.5rem; box-shadow: 0 8px 22px var(--fb-accent-soft, rgba(43 122 74 / .3)); transition: transform .2s, box-shadow .2s; }
 .fb-submit:hover { transform: translateY(-2px); box-shadow: 0 12px 28px var(--fb-accent-soft, rgba(43 122 74 / .4)); }
 .fb-submit:disabled { opacity: .75; cursor: wait; transform: none; }
+.fb-submit.is-schedule-closed:disabled { cursor: not-allowed; }
 .fb-recaptcha { margin-top: 1rem; min-height: 78px; overflow-x: auto; }
 .fb-flash-err { background: rgba(190 45 45 / .08); border: 1.5px solid rgba(190 45 45 / .4); color: var(--fb-danger); border-radius: var(--fb-radius); padding: .8rem 1rem; font-size: .9rem; font-weight: 600; margin-bottom: 1rem; }
+.fb-schedule-notice { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; margin-bottom: 1rem; padding: .72rem .9rem; border: 1.5px solid var(--fb-accent); border-radius: var(--fb-radius); color: var(--fb-accent-deep); background: var(--fb-accent-soft, rgba(43 122 74 / .07)); font-size: .88rem; font-weight: 650; }
+.fb-schedule-notice.is-urgent, .fb-schedule-notice.is-closed { border-color: rgba(190 45 45 / .5); color: var(--fb-danger); background: rgba(190 45 45 / .08); }
+.fb-schedule-refresh { margin-left: auto; color: inherit; font-size: .8rem; font-weight: 750; text-underline-offset: .15em; }
+.fb-sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
 .fb-success { text-align: center; padding: 2.5rem 1rem; }
 .fb-success .check { width: 72px; height: 72px; margin: 0 auto 1rem; border-radius: 50%; background: linear-gradient(135deg, var(--fb-accent), var(--fb-accent-deep)); color: var(--fb-on-accent, #fff); display: grid; place-items: center; font-size: 2rem; animation: fb-pop .55s cubic-bezier(.34,1.56,.64,1); }
 .fb-success h3 { font-size: 1.4rem; margin-bottom: .5rem; }
@@ -370,7 +382,7 @@ function fb_render_form(PDO $pdo, array $form): string {
 </style>
 <?php endif; ?>
 
-<div class="fb-wrap" id="fb-<?= fb_h($slug . '-' . $instance) ?>"<?= ($accentStyle = fb_accent_style($settings)) !== '' ? ' style="' . fb_h($accentStyle) . '"' : '' ?>>
+<div class="fb-wrap" id="fb-<?= fb_h($slug . '-' . $instance) ?>" data-fb-schedule-state="<?= fb_h($scheduleStatus) ?>" data-fb-server-now="<?= $serverNowMs ?>"<?= $scheduleOpenMs !== null ? ' data-fb-open-at="' . $scheduleOpenMs . '"' : '' ?><?= $scheduleCloseMs !== null ? ' data-fb-close-at="' . $scheduleCloseMs . '"' : '' ?><?= ($accentStyle = fb_accent_style($settings)) !== '' ? ' style="' . fb_h($accentStyle) . '"' : '' ?>>
 <?php if ($flash === 'ok'): ?>
   <div class="fb-success">
     <div class="check">&#10003;</div>
@@ -395,9 +407,13 @@ function fb_render_form(PDO $pdo, array $form): string {
   <div class="fb-title"><?= fb_h($form['title']) ?></div>
   <?php if (!empty($form['description'])): ?><div class="fb-desc"><?= nl2br(fb_h($form['description'])) ?></div><?php endif; ?>
 
-  <?php if ($scheduleStatus !== 'open'): ?>
-    <div class="fb-flash-err"><?= fb_h(fb_form_schedule_message($settings, $scheduleStatus)) ?></div>
+    <?php if ($scheduleStatus !== 'open'): ?>
+    <div class="fb-schedule-notice<?= $scheduleStatus === 'not_open' ? '' : ' is-closed' ?>" data-fb-schedule-notice>
+      <span data-fb-schedule-message><?= fb_h(fb_form_schedule_message($settings, $scheduleStatus, ($form['status'] ?? '') === 'closed')) ?></span>
+      <?php if ($scheduleStatus === 'not_open' && $scheduleOpenMs !== null): ?><a class="fb-schedule-refresh" href="<?= fb_h($self) ?>"><?= fb_h(fb_message($settings, 'refresh_form')) ?></a><?php endif; ?>
+    </div>
   <?php else: ?>
+  <?php if ($scheduleCloseMs !== null): ?><div class="fb-schedule-notice" data-fb-schedule-notice><span data-fb-schedule-message><?= fb_h(fb_message($settings, 'form_closes_on', ['datetime' => fb_schedule_display_value($settings['close_at_utc'] ?? '')])) ?></span><span class="fb-sr-only" data-fb-schedule-alert role="status" aria-live="polite"></span></div><?php endif; ?>
   <form method="post" action="/form-submit/" enctype="multipart/form-data" data-fb-form="<?= fb_h($slug) ?>" novalidate>
     <input type="hidden" name="fb_form_id" value="<?= $formId ?>">
     <input type="hidden" name="fb_slug" value="<?= fb_h($slug) ?>">
@@ -450,8 +466,127 @@ function fb_render_form(PDO $pdo, array $form): string {
   var root = document.getElementById('fb-<?= fb_h($slug . '-' . $instance) ?>');
   if (!root) return;
   var form = root.querySelector('form[data-fb-form]');
+  var btn = form ? form.querySelector('[data-fb-submit]') : null;
+  var I18N = <?= json_encode(['choose_image'=>fb_message($settings,'choose_image'),'file_too_large'=>fb_message($settings,'file_too_large'),'ready_to_upload'=>fb_message($settings,'ready_to_upload'),'too_many_files'=>fb_message($settings,'too_many_files'),'files_ready'=>fb_message($settings,'files_ready'),'files_selected'=>fb_message($settings,'files_selected'),'add_more_files'=>fb_message($settings,'add_more_files'),'remove_file'=>fb_message($settings,'remove_file'),'selection_update_failed'=>fb_message($settings,'selection_update_failed'),'submitting'=>fb_message($settings,'submitting'),'form_opens_in'=>fb_message($settings,'form_opens_in'),'form_open_refresh'=>fb_message($settings,'form_open_refresh'),'form_closes_in'=>fb_message($settings,'form_closes_in'),'form_closes_soon'=>fb_message($settings,'form_closes_soon'),'form_closing_soon'=>fb_message($settings,'form_closing_soon'),'form_opening'=>fb_message($settings,'form_opening'),'form_closed_during_entry'=>fb_message($settings,'form_closed_during_entry'),'form_closed_submit'=>fb_message($settings,'form_closed_submit'),'countdown_days'=>fb_message($settings,'countdown_days'),'countdown_hours'=>fb_message($settings,'countdown_hours'),'countdown_minutes'=>fb_message($settings,'countdown_minutes'),'countdown_seconds'=>fb_message($settings,'countdown_seconds')], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+  function message(template, values) {
+    return Object.keys(values).reduce(function (text, key) { return text.replace('{' + key + '}', String(values[key])); }, template);
+  }
+
+  // ---- Availability countdown ----
+  var scheduleState = root.getAttribute('data-fb-schedule-state') || '';
+  var scheduleNotice = root.querySelector('[data-fb-schedule-notice]');
+  var scheduleMessage = scheduleNotice ? scheduleNotice.querySelector('[data-fb-schedule-message]') : null;
+  var scheduleAlert = scheduleNotice ? scheduleNotice.querySelector('[data-fb-schedule-alert]') : null;
+  var serverNow = parseInt(root.getAttribute('data-fb-server-now') || '', 10);
+  var openAt = parseInt(root.getAttribute('data-fb-open-at') || '', 10);
+  var closeAt = parseInt(root.getAttribute('data-fb-close-at') || '', 10);
+  var monotonicStart = window.performance && typeof window.performance.now === 'function' ? window.performance.now() : null;
+  var scheduleBaseNow = Number.isFinite(serverNow) ? serverNow : Date.now();
+  var clockOffset = scheduleBaseNow - Date.now();
+  var scheduleClosed = false;
+  var scheduleReloading = false;
+  var scheduleFinished = false;
+  var urgencyAnnounced = false;
+  var scheduleTimer = null;
+  function scheduleNow() {
+    return monotonicStart === null ? Date.now() + clockOffset : scheduleBaseNow + (window.performance.now() - monotonicStart);
+  }
+  function synchronizeScheduleClock() {
+    if (!window.fetch || !((scheduleState === 'not_open' && Number.isFinite(openAt)) || (scheduleState === 'open' && Number.isFinite(closeAt)))) return;
+    var hasMonotonicClock = window.performance && typeof window.performance.now === 'function';
+    var requestStarted = hasMonotonicClock ? window.performance.now() : Date.now();
+    window.fetch('/form-builder-time/', { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (response) { if (!response.ok) throw new Error('time sync failed'); return response.json(); })
+      .then(function (payload) {
+        var responseReceived = hasMonotonicClock ? window.performance.now() : Date.now();
+        var synchronizedNow = Number(payload && payload.now_ms);
+        if (!Number.isFinite(synchronizedNow)) return;
+        scheduleBaseNow = synchronizedNow + Math.max(0, responseReceived - requestStarted) / 2;
+        monotonicStart = hasMonotonicClock ? responseReceived : null;
+        clockOffset = scheduleBaseNow - Date.now();
+        syncSchedule();
+      })
+      .catch(function () {});
+  }
+  function stopScheduleTimer() {
+    if (scheduleTimer !== null) window.clearInterval(scheduleTimer);
+    scheduleTimer = null;
+  }
+  function countdown(milliseconds) {
+    var seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+    var days = Math.floor(seconds / 86400);
+    var hours = Math.floor((seconds % 86400) / 3600);
+    var minutes = Math.floor((seconds % 3600) / 60);
+    var remainder = seconds % 60;
+    var parts = [];
+    if (days) parts.push(message(I18N.countdown_days, {value:days}));
+    if (days || hours) parts.push(message(I18N.countdown_hours, {value:String(hours).padStart(2, '0')}));
+    parts.push(message(I18N.countdown_minutes, {value:String(minutes).padStart(2, '0')}));
+    parts.push(message(I18N.countdown_seconds, {value:String(remainder).padStart(2, '0')}));
+    return parts.join(' ');
+  }
+  function closeScheduledForm() {
+    if (scheduleClosed) return;
+    scheduleClosed = true;
+    scheduleFinished = true;
+    stopScheduleTimer();
+    if (scheduleNotice) {
+      scheduleNotice.classList.remove('is-urgent');
+      scheduleNotice.classList.add('is-closed');
+      scheduleNotice.setAttribute('role', 'alert');
+    }
+    if (scheduleMessage) scheduleMessage.textContent = I18N.form_closed_during_entry;
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('is-schedule-closed');
+      btn.textContent = I18N.form_closed_submit;
+    }
+  }
+  function syncSchedule() {
+    var now = scheduleNow();
+    if (scheduleState === 'not_open' && Number.isFinite(openAt)) {
+      var untilOpen = openAt - now;
+      if (untilOpen <= 0) {
+        if (document.querySelectorAll('[data-fb-schedule-state]').length > 1) {
+          scheduleFinished = true;
+          stopScheduleTimer();
+          if (scheduleMessage) scheduleMessage.textContent = I18N.form_open_refresh;
+          return;
+        }
+        if (!scheduleReloading) {
+          scheduleReloading = true;
+          scheduleFinished = true;
+          stopScheduleTimer();
+          if (scheduleMessage) scheduleMessage.textContent = I18N.form_opening;
+          window.location.reload();
+        }
+        return;
+      }
+      if (scheduleMessage) scheduleMessage.textContent = message(I18N.form_opens_in, {time:countdown(untilOpen)});
+      return;
+    }
+    if (scheduleState !== 'open' || !Number.isFinite(closeAt) || scheduleFinished) return;
+    var untilClose = closeAt - now;
+    if (untilClose <= 0) { closeScheduledForm(); return; }
+    var urgent = untilClose <= 300000;
+    if (scheduleMessage) scheduleMessage.textContent = message(urgent ? I18N.form_closes_soon : I18N.form_closes_in, {time:countdown(untilClose)});
+    if (scheduleNotice) scheduleNotice.classList.toggle('is-urgent', urgent);
+    if (urgent && !urgencyAnnounced) {
+      urgencyAnnounced = true;
+      if (scheduleAlert) scheduleAlert.textContent = I18N.form_closing_soon;
+    }
+  }
+  syncSchedule();
+  synchronizeScheduleClock();
+  if (!scheduleFinished && ((scheduleState === 'not_open' && Number.isFinite(openAt)) || (scheduleState === 'open' && Number.isFinite(closeAt)))) scheduleTimer = window.setInterval(syncSchedule, 1000);
   if (!form) return;
-  var I18N = <?= json_encode(['choose_image'=>fb_message($settings,'choose_image'),'file_too_large'=>fb_message($settings,'file_too_large'),'ready_to_upload'=>fb_message($settings,'ready_to_upload'),'too_many_files'=>fb_message($settings,'too_many_files'),'files_ready'=>fb_message($settings,'files_ready'),'files_selected'=>fb_message($settings,'files_selected'),'add_more_files'=>fb_message($settings,'add_more_files'),'remove_file'=>fb_message($settings,'remove_file'),'selection_update_failed'=>fb_message($settings,'selection_update_failed'),'submitting'=>fb_message($settings,'submitting')], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+  form.addEventListener('submit', function (event) {
+    syncSchedule();
+    if (!scheduleClosed) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (scheduleNotice) scheduleNotice.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
 
   // ---- Live total ----
   var PRICES = <?= json_encode($priceMap, JSON_UNESCAPED_UNICODE) ?>;
@@ -514,9 +649,6 @@ function fb_render_form(PDO $pdo, array $form): string {
     var selectedFiles = [];
     var objectUrls = [];
     function fmt(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
-    function message(template, values) {
-      return Object.keys(values).reduce(function (text, key) { return text.replace('{' + key + '}', String(values[key])); }, template);
-    }
     function revokePreviews() {
       objectUrls.forEach(function (url) { URL.revokeObjectURL(url); });
       objectUrls = [];
@@ -674,8 +806,8 @@ function fb_render_form(PDO $pdo, array $form): string {
   });
 
   // ---- Submit loader ----
-  var btn = form.querySelector('[data-fb-submit]');
   form.addEventListener('submit', function (e) {
+    if (scheduleClosed) { e.preventDefault(); return; }
     if (!form.checkValidity()) { e.preventDefault(); form.reportValidity(); return; }
     if (btn) { btn.disabled = true; btn.textContent = I18N.submitting; }
   });

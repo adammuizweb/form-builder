@@ -26,13 +26,13 @@ $fail = static function (string $message, int $status = 303) use ($return, &$for
     if ($status !== 303) { http_response_code($status); header('Content-Type: text/plain; charset=utf-8'); exit($message); }
     fb_redirect($return, ['fb_status' => 'err', 'fb_form' => (string)($form['slug'] ?? ''), 'fb_msg' => $message]);
 };
-if ($form === null || !empty($form['deleted_at']) || ($form['status'] ?? '') !== 'active') $fail(fb_message($settings, 'form_unavailable'));
+if ($form === null || !empty($form['deleted_at']) || !in_array(($form['status'] ?? ''), ['active', 'closed'], true)) $fail(fb_message($settings, 'form_unavailable'));
 if (!is_string($_POST['fb_slug'] ?? null) || trim($_POST['fb_slug']) !== (string)$form['slug']) $fail(fb_message($settings, 'invalid_form'));
 
 $settings = fb_form_settings($form);
 [$localizedForm, $settings] = fb_localized_form($form, $settings);
-$scheduleStatus = fb_form_schedule_status($settings);
-if ($scheduleStatus !== 'open') $fail(fb_form_schedule_message($settings, $scheduleStatus));
+$scheduleStatus = ($form['status'] ?? '') === 'closed' ? 'closed' : fb_form_schedule_status($settings);
+if ($scheduleStatus !== 'open') $fail(fb_form_schedule_message($settings, $scheduleStatus, ($form['status'] ?? '') === 'closed'));
 $ctx = fb_public_ctx($pdo);
 if (!is_string($_POST['csrf_token'] ?? null) || !fb_csrf_check('', $_POST['csrf_token'])) $fail(fb_message($settings, 'security_invalid'));
 if (!is_string($_POST['fb_website'] ?? null) || trim($_POST['fb_website']) !== '') $fail(fb_message($settings, 'spam'), 400);
@@ -47,11 +47,11 @@ try {
     $fail(fb_message($settings, 'service_unavailable'), 503);
 }
 $form = fb_get_form($pdo, (int)$formId);
-if ($form === null || !empty($form['deleted_at']) || ($form['status'] ?? '') !== 'active' || trim((string)($_POST['fb_slug'] ?? '')) !== (string)$form['slug']) $fail(fb_message($settings, 'form_unavailable'));
+if ($form === null || !empty($form['deleted_at']) || !in_array(($form['status'] ?? ''), ['active', 'closed'], true) || trim((string)($_POST['fb_slug'] ?? '')) !== (string)$form['slug']) $fail(fb_message($settings, 'form_unavailable'));
 fb_recover_storage_trash($pdo, fb_files_base_dir($form), 5, (int)$formId, true);
 $settings = fb_form_settings($form);
-$scheduleStatus = fb_form_schedule_status($settings);
-if ($scheduleStatus !== 'open') $fail(fb_form_schedule_message($settings, $scheduleStatus));
+$scheduleStatus = ($form['status'] ?? '') === 'closed' ? 'closed' : fb_form_schedule_status($settings);
+if ($scheduleStatus !== 'open') $fail(fb_form_schedule_message($settings, $scheduleStatus, ($form['status'] ?? '') === 'closed'));
 $fields = fb_flat_fields(fb_get_fields($pdo, (int)$formId, false));
 $localizedFields = [];
 foreach ($fields as $field) $localizedFields[] = fb_localized_field($field, $settings);
@@ -139,9 +139,16 @@ try {
     $currentToken = fb_visual_definition_hash(fb_visual_canonical_definition($pdo, (int)$formId));
     if (!hash_equals($canonicalToken, $currentToken)) throw new UnexpectedValueException('Form schema changed during submission.');
     $pdo->beginTransaction();
-    $lockedForm = $pdo->prepare("SELECT id FROM fb_forms WHERE id = ? AND deleted_at IS NULL AND status = 'active' FOR UPDATE");
+    $lockedForm = $pdo->prepare("SELECT status,settings_json FROM fb_forms WHERE id = ? AND deleted_at IS NULL AND status = 'active' FOR UPDATE");
     $lockedForm->execute([$formId]);
-    if ($lockedForm->fetchColumn() === false) throw new UnexpectedValueException('Form changed during submission.');
+    $lockedFormRow = $lockedForm->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($lockedFormRow)) throw new UnexpectedValueException('Form changed during submission.');
+    $lockedScheduleStatus = fb_form_schedule_status(fb_form_settings($lockedFormRow));
+    if ($lockedScheduleStatus !== 'open') {
+        $pdo->rollBack();
+        $cleanup($stagedPaths, $stageDir);
+        $fail(fb_form_schedule_message($settings, $lockedScheduleStatus));
+    }
     $rate = fb_rate_limit_check($pdo, $ctx['ip'], 'submit_f' . $formId, (int)$settings['rate_window'], (int)$settings['rate_max']);
     if (!$rate['allowed']) {
         $pdo->rollBack(); $cleanup($stagedPaths, $stageDir);

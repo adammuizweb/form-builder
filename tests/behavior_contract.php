@@ -179,7 +179,19 @@ $check($context === ['csrf'=>'core-stateless-token','ip'=>'203.0.113.10'] && fb_
 $token = fb_started_token(new PDO('sqlite::memory:'), 7, 'fr-ca');
 $check(fb_started_check(new PDO('sqlite::memory:'), 7, $token, 0, 'fr-ca') && !fb_started_check(new PDO('sqlite::memory:'), 7, $token, 0, 'ja'), 'signed start token binds any valid rendered locale');
 $migrations = plugin_migrations_discover($sandbox . '/plugins/form-builder');
-$check(array_keys($migrations) === ['0001-baseline.sql','0002-submission-workflow.php','0003-visual-builder-drafts.php','0004-option-capacity.php'], 'Core discovers the final append-only migration filenames');
+$check(array_keys($migrations) === ['0001-baseline.sql','0002-submission-workflow.php','0003-visual-builder-drafts.php','0004-option-capacity.php','0005-remove-field-close-form-date.php','0006-repair-field-close-form-date.php'], 'Core discovers the final append-only migration filenames');
+$historicalAvailabilityChecksums = [
+    '7adb9a762955c60ab314acbb221f51b24e4d9c9d1bb926080e742a273c59403d',
+    '89298843a9423373a0a43e1eceee5b6848d7b3bb611756a0926f10e496a210eb',
+    '63b8e6e8de3c347b95817bc4a4e389c21b690363e9689ca1c05fb8d32e3fef66',
+    '8abf68ee7a5716e6085f16f40625d10a9ddb5bd59e0c558fce980c8985c13c26',
+];
+$historicalAvailabilityAccepted = true;
+foreach ($historicalAvailabilityChecksums as $checksum) {
+    $historicalAvailabilityAccepted = $historicalAvailabilityAccepted
+        && plugin_migration_checksum_matches_history('form-builder', '0005-remove-field-close-form-date.php', $checksum, $migrations['0005-remove-field-close-form-date.php']);
+}
+$check($historicalAvailabilityAccepted, 'Core accepts every published availability migration checksum only against canonical 0005 content');
 
 $pathBase = fb_files_base_dir([]); mkdir($pathBase . '/1', 0750); file_put_contents($pathBase . '/1/test.pdf', '%PDF-contract');
 $check(fb_contained_path($pathBase, '1/test.pdf', true) === realpath($pathBase . '/1/test.pdf') && fb_contained_path($pathBase, '../private_files/secret', false) === null && fb_contained_path($pathBase, '/etc/passwd', true) === null, 'private path containment accepts only contained regular paths and returns the resolved file');

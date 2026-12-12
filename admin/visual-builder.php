@@ -25,7 +25,8 @@ $canManageFieldBin = user_can($pdo, $uid, 'plugin.form-builder.bin.manage') && u
 $tree = fb_get_tree($pdo, $formId);
 $fieldCount = 0;
 foreach ($tree as $row) foreach ($row['cols'] as $column) $fieldCount += count($column['fields']);
-$statusClass = ['active' => 'active', 'draft' => 'draft', 'archived' => 'arch'][$form['status']] ?? 'draft';
+$statusClass = ['active' => 'active', 'closed' => 'closed', 'draft' => 'draft', 'archived' => 'arch'][$form['status']] ?? 'draft';
+$statusLabels = ['active' => __('Active'), 'closed' => __('Closed'), 'draft' => __('Draft'), 'archived' => __('Archived')];
 $classicUrl = fb_url(['view' => 'builder', 'id' => $formId]);
 $settingsUrl = fb_url(['view' => 'settings', 'id' => $formId]);
 $formsUrl = fb_url(['view' => 'forms', 'id' => null]);
@@ -232,7 +233,7 @@ fb_admin_css();
       <strong id="fbvFormTitle"><?= htmlspecialchars((string)$form['title'], ENT_QUOTES) ?></strong>
       <span id="fbvFormSlug"><?= htmlspecialchars((string)$form['slug'], ENT_QUOTES) ?> &middot; Visual Builder</span>
     </div>
-    <span class="fba-badge <?= $statusClass ?>" id="fbvFormStatus"><?= htmlspecialchars((string)$form['status'], ENT_QUOTES) ?></span>
+    <span class="fba-badge <?= $statusClass ?>" id="fbvFormStatus"><?= htmlspecialchars((string)($statusLabels[(string)$form['status']] ?? ucfirst((string)$form['status'])), ENT_QUOTES) ?></span>
     <div class="fbv-status" id="fbvDraftStatus" data-state="loading" role="status">Loading draft...</div>
     <a class="fba-btn" href="<?= htmlspecialchars($settingsUrl, ENT_QUOTES) ?>">Settings</a>
     <a class="fba-btn" href="<?= htmlspecialchars($classicUrl, ENT_QUOTES) ?>"><?= svg_ico('panel-top') ?>Classic</a>
@@ -377,6 +378,7 @@ fb_admin_css();
   const CAN_UNSAFE = <?= $canUnsafeCode ? 'true' : 'false' ?>;
   const TYPES = <?= json_encode($types, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   const FORM_ACCENTS = <?= json_encode(array_map(static fn(array $preset): string => (string)$preset['accent'], fb_accent_presets()), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+  const FORM_STATUS_LABELS = <?= json_encode($statusLabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   const app = document.getElementById('fbvApp');
   const questionLibrary = document.getElementById('fbvQuestionLibrary');
   const questionProperties = document.getElementById('fbvQuestionProperties');
@@ -551,8 +553,8 @@ fb_admin_css();
     if (!form) return;
     formTitle.textContent = form.title;
     formSlug.textContent = `${form.slug} · Visual Builder`;
-    formStatus.textContent = form.status;
-    formStatus.className = `fba-badge ${{ active: 'active', draft: 'draft', archived: 'arch' }[form.status] || 'draft'}`;
+    formStatus.textContent = FORM_STATUS_LABELS[form.status] || form.status;
+    formStatus.className = `fba-badge ${{ active: 'active', closed: 'closed', draft: 'draft', archived: 'arch' }[form.status] || 'draft'}`;
     syncLayoutAccent(definition);
   };
   const currentFields = () => workingDefinition?.form?.fields || [];
@@ -775,7 +777,7 @@ fb_admin_css();
     if (!isProtectedContentField(field)) return '';
     if (!CAN_UNSAFE) return '<div class="fbv-protected-content">Unsafe-code permission is required to edit this protected content.</div>';
     if (!contentEditorRoot) return '<div class="fbv-upload-editor-error" role="alert">The content editor is unavailable. Protected content cannot be edited safely.</div>';
-    return `<section class="fbv-property-group"><strong>${field.type === 'raw_html' ? 'Raw HTML' : 'Rich text'}</strong><div data-content-editor-host></div>${field.type === 'raw_html' ? '<div class="fba-hint">Raw HTML remains in CodeMirror and is not executed in the draft preview.</div>' : '<div class="fba-hint">Complex markup automatically remains in CodeMirror to prevent lossy conversion.</div>'}</section>`;
+     return `<section class="fbv-property-group"><strong>${field.type === 'raw_html' ? 'Raw HTML' : 'Rich text'}</strong><div data-content-editor-host></div>${field.type === 'raw_html' ? '<div class="fba-hint">Raw HTML remains in CodeMirror and is not executed in the draft preview.</div>' : '<div class="fba-hint">Complex markup automatically remains in CodeMirror to prevent lossy conversion.</div>'}</section>`;
   };
   const renderAlignmentControls = (field) => `<section class="fbv-property-group"><strong>Alignment</strong><div class="fba-row2"><div class="fba-field"><label>Horizontal</label><select data-setting-prop="align"><option value=""${field.settings?.align ? '' : ' selected'}>Left (default)</option><option value="center"${field.settings?.align === 'center' ? ' selected' : ''}>Center</option><option value="right"${field.settings?.align === 'right' ? ' selected' : ''}>Right</option></select></div><div class="fba-field"><label>Vertical in column</label><select data-setting-prop="valign"><option value=""${field.settings?.valign ? '' : ' selected'}>Top (default)</option><option value="middle"${field.settings?.valign === 'middle' ? ' selected' : ''}>Middle</option><option value="bottom"${field.settings?.valign === 'bottom' ? ' selected' : ''}>Bottom</option></select></div></div></section>`;
   const storeUploadDescription = (fieldKey, content) => {
@@ -1763,6 +1765,13 @@ fb_admin_css();
       hasPendingControlChanges = true;
       hasUnsavedChanges = true;
       setStatus('Unsaved validation changes', 'saving');
+      updateActions();
+      return;
+    }
+    if (event.target.matches('[data-field-setting-prop]')) {
+      hasPendingControlChanges = true;
+      hasUnsavedChanges = true;
+      setStatus(<?= json_encode(__('Unsaved field setting changes')) ?>, 'saving');
       updateActions();
       return;
     }

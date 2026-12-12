@@ -10,6 +10,7 @@ if (!defined('DASHBOARD_CONTEXT') && !defined('PLUGIN_SYSTEM_LOADED')) {
 // the [form slug="..."] shortcode) POST multipart to /form-submit/ (trailing slash).
 if (function_exists('register_frontend_route')) {
     register_frontend_route('form-submit', PLUGIN_PATH . '/form-builder/public/submit.php', ['match' => 'exact', 'methods' => ['POST']]);
+    register_frontend_route('form-builder-time', PLUGIN_PATH . '/form-builder/public/time.php', ['match' => 'exact', 'methods' => ['GET']]);
     // Builder AJAX endpoint (admin-authenticated, JSON). Frontend route keeps
     // output clean of theme markup.
     register_frontend_route('fb-builder', PLUGIN_PATH . '/form-builder/admin/ajax.php', ['match' => 'exact', 'methods' => ['POST']]);
@@ -231,6 +232,7 @@ function fb_normalize_stored_attachments(mixed $metadata): array {
 function fb_field_settings(array $f): array {
     $s = json_decode((string)($f['settings_json'] ?? ''), true);
     if (!is_array($s)) return [];
+    unset($s['close_form_date']);
     if (in_array((string)($f['type'] ?? ''), ['file', 'image'], true) && array_key_exists('upload_description_html', $s)) {
         try {
             $s['upload_description_html'] = is_string($s['upload_description_html']) ? fb_sanitize_upload_description($s['upload_description_html']) : '';
@@ -659,6 +661,18 @@ function fb_schedule_local_to_utc(mixed $value): ?string {
         : $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
 }
 
+function fb_legacy_close_form_date_to_utc(mixed $value): ?string {
+    if (!is_string($value) || preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $value) !== 1) return null;
+    $local = function_exists('app_parse_site_datetime_local')
+        ? app_parse_site_datetime_local($value . 'T00:00')
+        : DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $value . 'T00:00', new DateTimeZone(date_default_timezone_get()));
+    if (!$local instanceof DateTimeImmutable || $local->format('Y-m-d\TH:i') !== $value . 'T00:00') return null;
+    $nextDay = $local->modify('+1 day');
+    return function_exists('app_site_datetime_to_utc_mysql')
+        ? app_site_datetime_to_utc_mysql($nextDay)
+        : $nextDay->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+}
+
 function fb_schedule_input_value(mixed $value): string {
     $date = fb_schedule_parse_utc($value);
     if (!$date) return '';
@@ -686,10 +700,20 @@ function fb_form_schedule_status(array $settings, ?DateTimeImmutable $now = null
     return 'open';
 }
 
-function fb_form_schedule_message(array $settings, string $status): string {
+function fb_form_schedule_message(array $settings, string $status, bool $manualClosed = false): string {
     if ($status === 'not_open') return fb_message($settings, 'form_not_open', ['datetime' => fb_schedule_display_value($settings['open_at_utc'] ?? '')]);
-    if ($status === 'closed') return fb_message($settings, 'form_closed', ['datetime' => fb_schedule_display_value($settings['close_at_utc'] ?? '')]);
+    if ($status === 'closed') {
+        if ($manualClosed) return fb_message($settings, 'form_unavailable');
+        $closedAt = fb_schedule_display_value($settings['close_at_utc'] ?? '');
+        return $closedAt !== '' ? fb_message($settings, 'form_closed', ['datetime' => $closedAt]) : fb_message($settings, 'form_unavailable');
+    }
     return fb_message($settings, 'form_unavailable');
+}
+
+function fb_form_effective_status(array $form, ?DateTimeImmutable $now = null): string {
+    $status = (string)($form['status'] ?? 'draft');
+    if ($status !== 'active') return $status;
+    return fb_form_schedule_status(fb_form_settings($form), $now) === 'closed' ? 'closed' : 'active';
 }
 
 function fb_success_value_field(array $fields, string $key): ?array {
@@ -805,7 +829,7 @@ function fb_can_manage_submissions(PDO $pdo, array $form, ?int $uid = null): boo
 
 function fb_render_embed(PDO $pdo, string $slug): string {
     $form = fb_get_form_by_slug($pdo, $slug);
-    if ($form !== null && empty($form['deleted_at']) && ($form['status'] ?? '') === 'active') return fb_render_form($pdo, $form);
+    if ($form !== null && empty($form['deleted_at']) && in_array(($form['status'] ?? ''), ['active', 'closed'], true)) return fb_render_form($pdo, $form);
 
     $uid = function_exists('current_user_id') ? (int)current_user_id() : 0;
     $canInspect = $uid > 0 && function_exists('user_can')
@@ -816,29 +840,32 @@ function fb_render_embed(PDO $pdo, string $slug): string {
     if (!$canInspect) return '<!-- form unavailable -->';
 
     $status = $form !== null && !empty($form['deleted_at']) ? 'trashed' : (string)($form['status'] ?? 'missing');
+    $translate = static fn(string $text): string => function_exists('__') ? (string)__($text) : $text;
     $label = match ($status) {
-        'draft' => 'Form Draft',
-        'archived' => 'Form Archived',
-        'trashed' => 'Form Trashed',
-        default => 'Form Not Found',
+        'draft' => $translate('Form Draft'),
+        'closed' => $translate('Form Closed'),
+        'archived' => $translate('Form Archived'),
+        'trashed' => $translate('Form Trashed'),
+        default => $translate('Form Not Found'),
     };
     $message = match ($status) {
-        'draft' => 'Activate this form to display it to visitors.',
-        'archived' => 'Reactivate this form as a draft or duplicate it before embedding it.',
-        'trashed' => 'Restore this form from the Bin before embedding it.',
-        default => 'Check that the shortcode slug exactly matches an existing form.',
+        'draft' => $translate('Activate this form to display it to visitors.'),
+        'closed' => $translate('Reopen this form from Form Settings when it should accept submissions again.'),
+        'archived' => $translate('Reactivate this form as a draft or duplicate it before embedding it.'),
+        'trashed' => $translate('Restore this form from the Bin before embedding it.'),
+        default => $translate('Check that the shortcode slug exactly matches an existing form.'),
     };
     $title = $form !== null ? trim((string)($form['title'] ?? '')) : '';
     $detail = $title !== '' ? ' "' . $title . '"' : '';
 
     return '<div class="fb-embed-status fb-embed-status--' . htmlspecialchars($status, ENT_QUOTES, 'UTF-8')
-        . '" role="note"><strong>' . $label . '</strong><span>'
+        . '" role="note"><strong>' . htmlspecialchars((string)$label, ENT_QUOTES, 'UTF-8') . '</strong><span>'
         . htmlspecialchars($detail . ' ' . $message, ENT_QUOTES, 'UTF-8') . '</span></div>';
 }
 
 // All forms available for one workspace capability (PHP-filtered; form counts are small).
 // Trashed forms (deleted_at) are always excluded — they live in the Bin.
-function fb_accessible_forms(PDO $pdo, string $statusFilter = "status IN ('active','draft')", string $capability = 'workspace'): array {
+function fb_accessible_forms(PDO $pdo, string $statusFilter = "status IN ('active','closed','draft')", string $capability = 'workspace'): array {
     $rows = $pdo->query("SELECT * FROM `fb_forms` WHERE {$statusFilter} AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC")->fetchAll(PDO::FETCH_ASSOC);
     $rows = is_array($rows) ? $rows : [];
     $uid = function_exists('current_user_id') ? (int)current_user_id() : 0;
@@ -854,17 +881,38 @@ function fb_accessible_forms(PDO $pdo, string $statusFilter = "status IN ('activ
 }
 
 // ---------------- Form lifecycle and Bin ----------------
+function fb_transition_form_status_already_locked(PDO $pdo, int $formId, array $from, string $to, string $errorMessage): void {
+    $statuses = ['draft', 'active', 'closed', 'archived'];
+    if ($formId < 1 || $from === [] || array_diff($from, $statuses) !== [] || !in_array($to, $statuses, true)) {
+        throw new InvalidArgumentException('Invalid form status transition.');
+    }
+    $pdo->beginTransaction();
+    try {
+        $select = $pdo->prepare('SELECT status,deleted_at FROM fb_forms WHERE id=? FOR UPDATE');
+        $select->execute([$formId]);
+        $current = $select->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($current) || $current['deleted_at'] !== null || !in_array((string)$current['status'], $from, true)) {
+            throw new UnexpectedValueException($errorMessage);
+        }
+        $before = fb_visual_canonical_definition($pdo, $formId);
+        $update = $pdo->prepare('UPDATE fb_forms SET status=?,updated_at=NOW() WHERE id=?');
+        $update->execute([$to, $formId]);
+        if ($update->rowCount() !== 1) throw new UnexpectedValueException($errorMessage);
+        $after = fb_visual_canonical_definition($pdo, $formId);
+        $actorId = function_exists('current_user_id') ? (int)current_user_id() : null;
+        fb_visual_sync_availability_draft_already_locked($pdo, $formId, $before, $after, $actorId ?: null);
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
+}
+
 function fb_archive_form(PDO $pdo, array $form): void {
     $fid = (int)$form['id'];
     $mutationLock = fb_acquire_form_mutation_lock($pdo, $fid);
     try {
-        $current = fb_get_form($pdo, $fid);
-        if ($current === null || !empty($current['deleted_at']) || !in_array($current['status'] ?? null, ['active', 'draft'], true)) {
-            throw new UnexpectedValueException('Form changed before it could be archived.');
-        }
-        $update = $pdo->prepare("UPDATE `fb_forms` SET status = 'archived', updated_at = NOW() WHERE id = ? AND deleted_at IS NULL AND status IN ('active','draft')");
-        $update->execute([$fid]);
-        if ($update->rowCount() !== 1) throw new UnexpectedValueException('Form changed before it could be archived.');
+        fb_transition_form_status_already_locked($pdo, $fid, ['active', 'closed', 'draft'], 'archived', 'Form changed before it could be archived.');
     } finally {
         fb_release_form_mutation_lock($pdo, $mutationLock);
     }
@@ -874,13 +922,7 @@ function fb_reactivate_form_as_draft(PDO $pdo, array $form): void {
     $fid = (int)$form['id'];
     $mutationLock = fb_acquire_form_mutation_lock($pdo, $fid);
     try {
-        $current = fb_get_form($pdo, $fid);
-        if ($current === null || !empty($current['deleted_at']) || ($current['status'] ?? null) !== 'archived') {
-            throw new UnexpectedValueException('Form changed before it could be reactivated.');
-        }
-        $update = $pdo->prepare("UPDATE `fb_forms` SET status = 'draft', updated_at = NOW() WHERE id = ? AND deleted_at IS NULL AND status = 'archived'");
-        $update->execute([$fid]);
-        if ($update->rowCount() !== 1) throw new UnexpectedValueException('Form changed before it could be reactivated.');
+        fb_transition_form_status_already_locked($pdo, $fid, ['archived'], 'draft', 'Form changed before it could be reactivated.');
     } finally {
         fb_release_form_mutation_lock($pdo, $mutationLock);
     }

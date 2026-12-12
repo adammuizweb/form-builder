@@ -150,7 +150,7 @@ if ($view === 'builder' || $view === 'settings' || $view === 'submissions') {
 // Search + pagination
 $q = trim((string)($_GET['q'] ?? ''));
 $perPage = 10;
-$allForms = fb_accessible_forms($pdo, $scope === 'archived' ? "status = 'archived'" : "status IN ('active','draft')");
+$allForms = fb_accessible_forms($pdo, $scope === 'archived' ? "status = 'archived'" : "status IN ('active','closed','draft')");
 if ($q !== '') {
     $allForms = array_values(array_filter($allForms, static function ($f) use ($q): bool {
         return mb_stripos((string)$f['title'], $q) !== false || mb_stripos((string)$f['slug'], $q) !== false;
@@ -241,7 +241,8 @@ $listUrl = static function (array $extra = []) use ($q, $scope): string {
           $fieldsCount = (int)$pdo->query("SELECT COUNT(*) FROM `fb_fields` WHERE form_id = {$fid} AND type NOT IN ('row','col') AND deleted_at IS NULL")->fetchColumn();
           $subsCount = (int)$pdo->query("SELECT COUNT(*) FROM `fb_submissions` WHERE form_id = {$fid} AND is_deleted = 0")->fetchColumn();
           $newCount = (int)$pdo->query("SELECT COUNT(*) FROM `fb_submissions` WHERE form_id = {$fid} AND is_deleted = 0 AND is_read = 0")->fetchColumn();
-          $statusCls = ['active' => 'active', 'draft' => 'draft', 'archived' => 'arch'][$f['status']] ?? 'draft';
+          $effectiveStatus = fb_form_effective_status($f);
+          $statusCls = ['active' => 'active', 'closed' => 'closed', 'draft' => 'draft', 'archived' => 'arch'][$effectiveStatus] ?? 'draft';
           ?>
           <tr>
             <td class="fba-checkcol"><?php if ($canEditForm): ?><input type="checkbox" name="ids[]" value="<?= $fid ?>"><?php endif; ?></td>
@@ -249,7 +250,7 @@ $listUrl = static function (array $extra = []) use ($q, $scope): string {
             <td data-col="shortcode"><span class="fba-code">[form slug=&quot;<?= htmlspecialchars($f['slug'], ENT_QUOTES) ?>&quot;]</span></td>
             <td data-col="fields"><?= $fieldsCount ?></td>
             <td data-col="subs"><?= $canViewFormSubmissions ? $subsCount . ($newCount > 0 ? ' <span class="fba-badge new">' . $newCount . ' new</span>' : '') : '&mdash;' ?></td>
-            <td data-col="status"><span class="fba-badge <?= $statusCls ?>"><?= htmlspecialchars($f['status'], ENT_QUOTES) ?></span></td>
+            <td data-col="status"><span class="fba-badge <?= $statusCls ?>"><?= htmlspecialchars((string)__(ucfirst($effectiveStatus)), ENT_QUOTES) ?></span></td>
             <td data-col="updated" style="white-space:nowrap"><span class="fba-sub"><?= htmlspecialchars(date('d M Y H:i', strtotime((string)$f['updated_at'])), ENT_QUOTES) ?></span></td>
             <td style="white-space:nowrap">
                <?php if ($canEditForm && $scope !== 'archived'): ?><a class="fba-btn sm primary" href="<?= fb_visual_builder_url($fid) ?>">Visual Builder</a><?php elseif ($canEditForm): ?><a class="fba-btn sm primary" href="<?= fb_url(['view' => 'settings', 'id' => $fid]) ?>">Review</a><?php elseif ($canViewFormSubmissions): ?><a class="fba-btn sm primary" href="<?= fb_url(['view' => 'submissions', 'id' => $fid]) ?>">Submissions</a><?php endif; ?>

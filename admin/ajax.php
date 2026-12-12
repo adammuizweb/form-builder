@@ -329,6 +329,7 @@ try {
             if (in_array($al, ['center', 'right'], true)) $settings['align'] = $al; else unset($settings['align']);
             $va = (string)($_POST['s_valign'] ?? '');
             if (in_array($va, ['middle', 'bottom'], true)) $settings['valign'] = $va; else unset($settings['valign']);
+            unset($settings['close_form_date']);
             $dependants = [];
             if ($type === 'country') {
                 foreach (fb_get_fields($pdo, $formId) as $field) if ($field['type'] === 'intl_phone' && (fb_field_settings($field)['country_field'] ?? '') === $n['field_key']) $dependants[] = $field;

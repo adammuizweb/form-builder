@@ -1,10 +1,10 @@
 # Form Builder
 
-Form Builder 2.4.4 is a Jyavani Core 2.3.140 plugin for reusable public forms, configurable private multi-file uploads, multilingual definitions, review workflows, and revision-safe visual editing.
+Form Builder 2.4.10 is a Jyavani Core 2.3.213 plugin for reusable public forms, configurable private multi-file uploads, multilingual definitions, review workflows, and revision-safe visual editing.
 
 ## Requirements
 
-- Jyavani Core 2.3.140 or newer
+- Jyavani Core 2.3.213 or newer
 - PHP 8.1 or newer with `pdo_mysql`, `fileinfo`, `dom`, `json`, and `mbstring`
 - A project root where the PHP runtime can safely create or write the Core-owned `private_files` directory
 
@@ -14,9 +14,11 @@ Core runs `migrations/` during install, update, or enable. Runtime requests only
 
 ## Use
 
-Embed an active form with `[form slug="contact"]`. On Jyavani Core 2.3.167 or newer, authorized forms are highlighted in Article, Page, and Theme Content CodeMirror editors; hover identifies the form and Ctrl/Cmd-click, Enter, or F12 opens its Visual Builder in a new tab. Older supported Core versions continue rendering forms without editor-reference navigation. Theme Section integrations may render `form-builder` with a `slug` attribute, and Theme Zones may use the Form Builder widget. Repeated embeds receive unique DOM IDs. Form slugs preserve valid hyphens and underscores when settings or status change. Authorized Form Builder editors see a non-public status notice when an embed points to a draft, archived, trashed, or missing form; visitors never receive an unavailable form.
+Embed an active form with `[form slug="contact"]`. Form Settings owns the optional opening and closing schedule and the `draft`, `active`, `closed`, or `archived` lifecycle state. A closed form remains visible with a not-accepting message. On Jyavani Core 2.3.167 or newer, authorized forms are highlighted in Article, Page, and Theme Content CodeMirror editors; hover identifies the form and Ctrl/Cmd-click, Enter, or F12 opens its Visual Builder in a new tab. Older supported Core versions continue rendering forms without editor-reference navigation. Theme Section integrations may render `form-builder` with a `slug` attribute, and Theme Zones may use the Form Builder widget. Repeated embeds receive unique DOM IDs. Form slugs preserve valid hyphens and underscores when settings or status change. Authorized Form Builder editors see a non-public status notice when an embed points to a draft, archived, trashed, or missing form; visitors never receive an unavailable form for those non-public states.
 
 Visual Builder is the primary editing workflow and supports detailed number, date, and text validation, linked international-phone Country selection, Image Block media and metadata, protected Rich Text or Raw HTML editing through Core's Quill/CodeMirror mount, horizontal or vertical field alignment, safe field-key changes, and recoverable field deletion through the Bin. Classic Builder remains available as an advanced canonical compatibility surface.
+
+Waiting public forms synchronize a no-store server clock, count down, and refresh when their scheduled opening instant arrives. Open forms with a closing instant show the remaining time, warn during the final five minutes, and disable submission at the deadline without clearing entered values; server-side checks remain authoritative.
 
 Definitions use schema version `1` and deterministically upsert by slug. The admin import/export controls omit submissions, files, secrets, ACL, and unsafe code by default. PHP integrations can call `fb_export_form_definition()` and `fb_upsert_form_definition()` directly after checking their own authorization.
 

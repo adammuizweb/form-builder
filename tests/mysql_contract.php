@@ -26,6 +26,7 @@ $GLOBALS['_hooks'] = ['actions'=>[], 'filters'=>[]];
 function add_action(string $name, callable $callback, int $priority = 10): void { $GLOBALS['_hooks']['actions'][$name][$priority][] = $callback; }
 function add_filter(string $name, callable $callback, int $priority = 10): void { $GLOBALS['_hooks']['filters'][$name][$priority][] = $callback; }
 function apply_filters(string $name, mixed $value, mixed ...$args): mixed { return $value; }
+function theme_operation_holds_lock(string $key, int $mode): bool { return true; }
 function register_frontend_route(string $path, callable|string $handler, array $options = []): bool { return true; }
 function settings_get(PDO $pdo, string $key, ?string $default = null): ?string { return $default; }
 function settings_set(PDO $pdo, string $key, ?string $value, int $autoload = 1): bool { return true; }
@@ -61,6 +62,69 @@ try {
     $capacityMigration = $load(dirname(__DIR__) . '/migrations/0004-option-capacity.php'); $capacityMigration($pdo); $capacityMigration($pdo);
     $check((int)$pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fb_submissions' AND INDEX_NAME='idx_fb_submission_capacity'")->fetchColumn() === 2, 'capacity migration adds one idempotent composite index');
     $check((int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('fb_import_ledger','fb_submission_imports')")->fetchColumn() === 2, 'definition and submission import ledgers are separate');
+    $legacyCloseDate = '2030-01-10';
+    $legacyFieldId = (int)$pdo->query("SELECT id FROM fb_fields WHERE form_id={$formId} AND field_key='a'")->fetchColumn();
+    $pdo->prepare('UPDATE fb_fields SET settings_json=? WHERE id=?')->execute([fb_json_encode(['close_form_date'=>$legacyCloseDate]),$legacyFieldId]);
+    $legacyDefinition = fb_export_form_definition($pdo, $formId, true);
+    foreach ($legacyDefinition['form']['fields'] as &$legacyDefinitionField) if ($legacyDefinitionField['key'] === 'a') $legacyDefinitionField['settings']['close_form_date'] = $legacyCloseDate;
+    unset($legacyDefinitionField);
+    $legacyDefinition['form']['settings']['unsafe_code_enabled'] = false;
+    $legacyPublishedHash = fb_visual_definition_hash($legacyDefinition);
+    $pdo->prepare('INSERT INTO fb_builder_drafts (form_id,definition_json,revision,published_sha256,updated_by) VALUES (?,?,?,?,?)')
+        ->execute([$formId,fb_json_encode($legacyDefinition),4,$legacyPublishedHash,11]);
+    $availabilityMigration = $load(dirname(__DIR__) . '/migrations/0005-remove-field-close-form-date.php');
+    $availabilityMigration($pdo);
+    $migratedForm = fb_get_form($pdo, $formId);
+    $migratedDraft = $pdo->query("SELECT definition_json,revision,published_sha256 FROM fb_builder_drafts WHERE form_id={$formId}")->fetch(PDO::FETCH_ASSOC);
+    $migratedDraftDefinition = is_array($migratedDraft) ? json_decode((string)$migratedDraft['definition_json'], true, 64, JSON_THROW_ON_ERROR) : [];
+    $migratedCanonical = fb_export_form_definition($pdo, $formId, true);
+    $migratedCanonical['form']['settings']['unsafe_code_enabled'] = false;
+    $check((fb_form_settings($migratedForm)['close_at_utc'] ?? '') === fb_legacy_close_form_date_to_utc($legacyCloseDate)
+        && !str_contains((string)$pdo->query("SELECT COALESCE(settings_json,'') FROM fb_fields WHERE id={$legacyFieldId}")->fetchColumn(), 'close_form_date')
+        && !str_contains(fb_json_encode($migratedDraftDefinition), 'close_form_date')
+        && (int)($migratedDraft['revision'] ?? 0) === 5
+        && hash_equals(fb_visual_definition_hash($migratedCanonical), (string)($migratedDraft['published_sha256'] ?? '')),
+        'availability migration moves legacy deadlines and advances clean draft baselines');
+    mkdir(PLUGIN_PATH . '/form-builder/migrations', 0700, true);
+    foreach (glob(dirname(__DIR__) . '/migrations/*') ?: [] as $migrationFile) {
+        copy($migrationFile, PLUGIN_PATH . '/form-builder/migrations/' . basename($migrationFile));
+    }
+    $migrationFiles = plugin_migrations_discover(PLUGIN_PATH . '/form-builder');
+    plugin_migrations_ensure_table($pdo);
+    $insertMigration = $pdo->prepare('INSERT INTO plugin_migrations (plugin_name,migration,checksum,applied_version) VALUES (?,?,?,?)');
+    foreach (array_slice($migrationFiles, 0, 4, true) as $migrationName => $migrationFile) {
+        $insertMigration->execute(['form-builder', $migrationName, $migrationFile['checksum'], '2.4.4']);
+    }
+    $historicalAvailabilityChecksum = '8abf68ee7a5716e6085f16f40625d10a9ddb5bd59e0c558fce980c8985c13c26';
+    $insertMigration->execute(['form-builder', '0005-remove-field-close-form-date.php', $historicalAvailabilityChecksum, '2.4.8']);
+    $historicalPlan = plugin_migrations_plan_already_locked($pdo, 'form-builder', '2.4.10', PLUGIN_PATH . '/form-builder');
+    $invalidRepairCloseDate = '2029-02-30';
+    $pdo->prepare('UPDATE fb_fields SET settings_json=? WHERE id=?')->execute([fb_json_encode(['close_form_date'=>$invalidRepairCloseDate]),$legacyFieldId]);
+    try {
+        plugin_migrations_run_pending_already_locked($pdo, 'form-builder', '2.4.10', PLUGIN_PATH . '/form-builder');
+        $invalidRepairRejected = false;
+    } catch (RuntimeException) {
+        $invalidRepairRejected = true;
+    }
+    $failedRepairLedger = (int)$pdo->query("SELECT COUNT(*) FROM plugin_migrations WHERE plugin_name='form-builder' AND migration='0006-repair-field-close-form-date.php'")->fetchColumn();
+    $failedRepairSettings = (string)$pdo->query("SELECT COALESCE(settings_json,'') FROM fb_fields WHERE id={$legacyFieldId}")->fetchColumn();
+    $check($historicalPlan['pending'] === ['0006-repair-field-close-form-date.php']
+        && $invalidRepairRejected && !$pdo->inTransaction() && $failedRepairLedger === 0
+        && str_contains($failedRepairSettings, $invalidRepairCloseDate),
+        'historical migration ledger plans only 0006 and failed repair remains atomic and retryable');
+    $repairCloseDate = '2029-12-01';
+    $pdo->prepare('UPDATE fb_fields SET settings_json=? WHERE id=?')->execute([fb_json_encode(['close_form_date'=>$repairCloseDate]),$legacyFieldId]);
+    $repairResult = plugin_migrations_run_pending_already_locked($pdo, 'form-builder', '2.4.10', PLUGIN_PATH . '/form-builder');
+    $repairAgain = plugin_migrations_run_pending_already_locked($pdo, 'form-builder', '2.4.10', PLUGIN_PATH . '/form-builder');
+    $storedHistoricalChecksum = (string)$pdo->query("SELECT checksum FROM plugin_migrations WHERE plugin_name='form-builder' AND migration='0005-remove-field-close-form-date.php'")->fetchColumn();
+    $repairLedger = (int)$pdo->query("SELECT COUNT(*) FROM plugin_migrations WHERE plugin_name='form-builder' AND migration='0006-repair-field-close-form-date.php'")->fetchColumn();
+    $check((fb_form_settings(fb_get_form($pdo, $formId))['close_at_utc'] ?? '') === fb_legacy_close_form_date_to_utc($repairCloseDate)
+        && !str_contains((string)$pdo->query("SELECT COALESCE(settings_json,'') FROM fb_fields WHERE id={$legacyFieldId}")->fetchColumn(), 'close_form_date')
+        && $repairResult['applied'] === ['0006-repair-field-close-form-date.php'] && $repairAgain['applied'] === []
+        && hash_equals($historicalAvailabilityChecksum, $storedHistoricalChecksum) && $repairLedger === 1,
+        'Core accepts historical 0005 without rewriting it and records the append-only repair exactly once');
+    $pdo->prepare('DELETE FROM fb_builder_drafts WHERE form_id=?')->execute([$formId]);
+    $pdo->prepare('UPDATE fb_forms SET settings_json=? WHERE id=?')->execute([fb_json_encode(fb_default_settings()),$formId]);
     $definitionJson = (string)file_get_contents(__DIR__ . '/fixtures/generic.form.json');
     $definitionFirst = fb_upsert_form_definition($pdo, $definitionJson, null, false);
     $definitionRepeat = fb_upsert_form_definition($pdo, $definitionJson, null, false);

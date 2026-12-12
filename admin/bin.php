@@ -258,7 +258,7 @@ fb_admin_css();
             <strong><?= htmlspecialchars($tf['title'], ENT_QUOTES) ?></strong>
             <span class="fba-sub fba-mono"><?= htmlspecialchars($origSlug, ENT_QUOTES) ?></span>
           </td>
-          <td><span class="fba-badge <?= htmlspecialchars(['active' => 'active', 'draft' => 'draft', 'archived' => 'arch'][$tf['status']] ?? 'draft', ENT_QUOTES) ?>"><?= htmlspecialchars($tf['status'], ENT_QUOTES) ?></span></td>
+          <td><span class="fba-badge <?= htmlspecialchars(['active' => 'active', 'closed' => 'closed', 'draft' => 'draft', 'archived' => 'arch'][$tf['status']] ?? 'draft', ENT_QUOTES) ?>"><?= htmlspecialchars((string)__(ucfirst((string)$tf['status'])), ENT_QUOTES) ?></span></td>
           <td style="white-space:nowrap"><span class="fba-sub"><?= htmlspecialchars(date('d M Y H:i', strtotime((string)$tf['deleted_at'])), ENT_QUOTES) ?></span></td>
           <td style="white-space:nowrap">
             <form method="post" style="display:inline">

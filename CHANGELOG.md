@@ -1,8 +1,44 @@
 # Changelog
 
+## 2.4.10 - 2026-12-12
+
+- Require Jyavani Core 2.3.213 for safe compatibility with historical availability migration checksums.
+- Style opening and closing controls consistently and add independent Clear actions in Form Settings.
+- Count down to scheduled opening using a latency-corrected server clock and refresh automatically when the form becomes available.
+- Warn visitors before scheduled closure and block late browser submissions without clearing entered values.
+- Freeze the published availability migration and apply later repairs through a new append-only migration.
+
+## 2.4.9 - 2026-12-12
+
+- Preserve legacy Visual Builder baseline hashes when normalized field settings share a field deadline.
+- Allow manually closed reCAPTCHA forms to publish draft edits after global keys are cleared.
+
+## 2.4.8 - 2026-12-11
+
+- Normalize definitions and draft baselines when legacy deadlines exist only on hidden or layout fields.
+- Preserve unrelated Visual Builder draft work across archive and reactivation status transitions.
+
+## 2.4.7 - 2026-12-11
+
+- Load migration helpers in inactive-plugin update paths and ignore hidden or layout-only legacy deadlines.
+- Synchronize Form Settings availability changes into Visual Builder drafts without discarding unrelated unpublished work.
+
+## 2.4.6 - 2026-12-11
+
+- Preserve the earliest legacy field deadline as the form-level closing instant before removing field settings.
+- Normalize definitions exported by 2.4.4 and repair migrated Visual Builder baselines without masking real draft conflicts.
+- Reject invalid availability status transitions, including crafted attempts to reactivate archived forms.
+
+## 2.4.5 - 2026-12-11
+
+- Move opening and closing controls back to Form Settings and remove the erroneous field-level close-date configuration.
+- Add the `closed` form lifecycle state, public closed messaging, submission enforcement, and effective scheduled-closure badges.
+- Remove field-level close-date data from canonical fields and Visual Builder drafts during migration.
+
 ## 2.4.4 - 2026-12-11
 
 - Use Adiwira light and dark theme tokens for primary Form Builder controls, pager states, and Visual Builder device selection.
+- Move Close form date configuration into Field Settings and apply the earliest configured field deadline during rendering and submission.
 
 ## 2.4.3 - 2026-12-11
 

@@ -8,7 +8,7 @@ $permissions = array_column($manifest['permissions'] ?? [], null, 'key');
 $composer = json_decode((string)file_get_contents($root . '/composer.json'), true, 32, JSON_THROW_ON_ERROR);
 $lock = json_decode((string)file_get_contents($root . '/composer.lock'), true, 64, JSON_THROW_ON_ERROR);
 $lockedPackages = array_column($lock['packages'] ?? [], 'version', 'name');
-$check(($manifest['version'] ?? null) === '2.4.4' && ($manifest['requires']['jyavani'] ?? null) === '>=2.3.140' && ($manifest['store']['url'] ?? null) === 'https://jyavani.com/plugin-store', 'release identity, Core requirement, and Store endpoint are exact');
+$check(($manifest['version'] ?? null) === '2.4.10' && ($manifest['requires']['jyavani'] ?? null) === '>=2.3.213' && ($manifest['store']['url'] ?? null) === 'https://jyavani.com/plugin-store', 'release identity, Core requirement, and Store endpoint are exact');
 $check(in_array('content-editor', $manifest['dependencies']['js'] ?? [], true), 'upload descriptions declare the Core content-editor dependency');
 $staticCopies = array_column($manifest['static']['copy'] ?? [], 'to', 'from');
 $check(($staticCopies['public/proof.js'] ?? null) === 'static/plugins/form-builder/proof.js', 'submission proof generator publishes only in the plugin-owned static namespace');
@@ -29,7 +29,7 @@ $check(($adminPages['admin/tools/form-builder/settings']['file'] ?? null) === 'a
     && ($adminPages['admin/tools/form-builder/settings']['permission'] ?? null) === 'plugin.form-builder.workspace.access'
     && ($adminPages['admin/tools/form-builder/settings']['hidden'] ?? false) === true,
     'global Settings has a hidden workspace-bound dashboard route');
-$check(is_file($root . '/migrations/0001-baseline.sql') && is_file($root . '/migrations/0002-submission-workflow.php') && is_file($root . '/migrations/0003-visual-builder-drafts.php') && is_file($root . '/migrations/0004-option-capacity.php') && count(glob($root . '/migrations/*') ?: []) === 4, 'only final append-only migration names ship');
+$check(is_file($root . '/migrations/0001-baseline.sql') && is_file($root . '/migrations/0002-submission-workflow.php') && is_file($root . '/migrations/0003-visual-builder-drafts.php') && is_file($root . '/migrations/0004-option-capacity.php') && is_file($root . '/migrations/0005-remove-field-close-form-date.php') && is_file($root . '/migrations/0006-repair-field-close-form-date.php') && count(glob($root . '/migrations/*') ?: []) === 6, 'only final append-only migration names ship');
 $builder = (string)file_get_contents($root . '/tools/build-package.php');
 $check(!str_contains($builder, "'form-builder/' .") && str_contains($builder, "str_replace(DIRECTORY_SEPARATOR, '/', \$relative)"), 'package builder writes plugin.json at the archive root');
 $check(str_contains($builder, "str_starts_with(\$relative, 'tests/')"), 'release package excludes environment-specific test files');
@@ -529,27 +529,29 @@ $check(str_contains($plugin, 'function fb_normalize_slug(')
     && str_contains($settings, '$slug = fb_unique_form_slug('),
     'form creation, duplication, and settings preserve valid hyphenated slugs');
 $check(str_contains($plugin, 'function fb_render_embed(')
-    && str_contains($plugin, "'draft' => 'Form Draft'")
-    && str_contains($plugin, "'archived' => 'Form Archived'")
-    && str_contains($plugin, "'trashed' => 'Form Trashed'")
-    && str_contains($plugin, "default => 'Form Not Found'")
+    && str_contains($plugin, "'draft' => \$translate('Form Draft')")
+    && str_contains($plugin, "'closed' => \$translate('Form Closed')")
+    && str_contains($plugin, "'archived' => \$translate('Form Archived')")
+    && str_contains($plugin, "'trashed' => \$translate('Form Trashed')")
+    && str_contains($plugin, "default => \$translate('Form Not Found')")
+    && str_contains($plugin, "htmlspecialchars((string)\$label, ENT_QUOTES, 'UTF-8')")
     && str_contains($plugin, "user_can(\$pdo, \$uid, 'plugin.form-builder.workspace.access')")
     && str_contains($plugin, "user_can(\$pdo, \$uid, 'plugin.form-builder.forms.manage-any')")
     && substr_count($plugin, 'return fb_render_embed(') === 3,
     'inactive embed diagnostics are editor-only and shared by shortcodes, Theme Sections, and Theme Zones');
-$check(str_contains($plugin, "empty(\$form['deleted_at']) && (\$form['status'] ?? '') === 'active'")
-    && str_contains($submit, "!empty(\$form['deleted_at']) || (\$form['status'] ?? '') !== 'active'")
+$check(str_contains($plugin, "empty(\$form['deleted_at']) && in_array((\$form['status'] ?? ''), ['active', 'closed'], true)")
+    && str_contains($submit, "!empty(\$form['deleted_at']) || !in_array((\$form['status'] ?? ''), ['active', 'closed'], true)")
     && str_contains($submit, "deleted_at IS NULL AND status = 'active' FOR UPDATE"),
     'trashed forms cannot render publicly or accept submissions even if their prior status was active');
 $check(str_contains($plugin, 'function fb_archive_form(')
     && str_contains($plugin, 'function fb_reactivate_form_as_draft(')
-    && str_contains($plugin, "status IN ('active','draft')")
-    && str_contains($plugin, "status = 'archived'")
+    && str_contains($plugin, "['active', 'closed', 'draft']")
+    && str_contains($plugin, "['archived'], 'draft', 'Form changed before it could be reactivated.'")
     && str_contains($adminIndex, "\$scope === 'archived'")
     && str_contains($adminIndex, 'Reactivate as draft')
     && str_contains($adminIndex, 'fb_reactivate_form_as_draft($pdo, $target)')
     && str_contains($adminIndex, 'fb_archive_form($pdo, $target)')
-    && str_contains($settings, 'Use the Archived forms view to reactivate this form safely as a draft.')
+    && str_contains($settings, 'Reactivate from the Archived forms view before changing availability.')
     && str_contains($definitionsSource, "\$nextStatus = \$row && (\$row['status'] ?? '') === 'archived' ? 'archived'"),
     'archive is a locked visible lifecycle with a separate archived view and safe draft reactivation');
 $check(str_contains($publicRenderer, 'class="g-recaptcha"')

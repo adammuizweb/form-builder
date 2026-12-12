@@ -41,11 +41,36 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if ($act === 'save_general') {
         $title = trim((string)($_POST['title'] ?? '')) ?: 'Untitled Form';
         $slug = fb_unique_form_slug($pdo, (string)($_POST['slug'] ?? '') !== '' ? (string)$_POST['slug'] : $title, $formId);
-        $status = in_array(($_POST['status'] ?? ''), ['active', 'draft', 'archived'], true) ? (string)$_POST['status'] : 'draft';
-        if (($form['status'] ?? '') === 'archived' && $status !== 'archived') {
-            echo '<div class="fba-empty">Use the Archived forms view to reactivate this form safely as a draft.</div>';
+        $pdo->prepare('UPDATE `fb_forms` SET title = ?, slug = ?, description = ? WHERE id = ?')
+            ->execute([$title, $slug, trim((string)($_POST['description'] ?? '')) ?: null, $formId]);
+        $saved = true;
+    }
+
+    if ($act === 'save_availability') {
+        if (($form['status'] ?? '') === 'archived') {
+            echo '<div class="fba-empty">' . htmlspecialchars((string)__('Reactivate from the Archived forms view before changing availability.'), ENT_QUOTES) . '</div>';
             return;
         }
+        $allowedStatuses = ['draft', 'active', 'closed', 'archived'];
+        $status = $_POST['status'] ?? null;
+        if (!is_string($status) || !in_array($status, $allowedStatuses, true)) {
+            echo '<div class="fba-empty">' . htmlspecialchars((string)__('Invalid form status.'), ENT_QUOTES) . '</div>';
+            return;
+        }
+        $openInput = is_string($_POST['open_at'] ?? null) ? trim($_POST['open_at']) : '';
+        $closeInput = is_string($_POST['close_at'] ?? null) ? trim($_POST['close_at']) : '';
+        $openAt = fb_schedule_local_to_utc($openInput);
+        $closeAt = fb_schedule_local_to_utc($closeInput);
+        if (($openInput !== '' && $openAt === null) || ($closeInput !== '' && $closeAt === null)) {
+            echo '<div class="fba-empty">' . htmlspecialchars((string)__('Enter valid opening and closing dates and times.'), ENT_QUOTES) . '</div>';
+            return;
+        }
+        if ($openAt !== null && $closeAt !== null && $openAt >= $closeAt) {
+            echo '<div class="fba-empty">' . htmlspecialchars((string)__('The opening date must be before the closing date.'), ENT_QUOTES) . '</div>';
+            return;
+        }
+        $settings['open_at_utc'] = $openAt ?? '';
+        $settings['close_at_utc'] = $closeAt ?? '';
         $recaptchaLock = null;
         try {
             if ($status === 'active' && $settings['recaptcha'] === '1') {
@@ -55,8 +80,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     return;
                 }
             }
-            $pdo->prepare('UPDATE `fb_forms` SET title = ?, slug = ?, description = ?, status = ? WHERE id = ?')
-                ->execute([$title, $slug, trim((string)($_POST['description'] ?? '')) ?: null, $status, $formId]);
+            $pdo->beginTransaction();
+            try {
+                $lock = $pdo->prepare('SELECT id FROM fb_forms WHERE id=? AND deleted_at IS NULL FOR UPDATE');
+                $lock->execute([$formId]);
+                if ($lock->fetchColumn() === false) throw new UnexpectedValueException('Form not found.');
+                $before = fb_visual_canonical_definition($pdo, $formId);
+                $pdo->prepare('UPDATE `fb_forms` SET status = ?, settings_json = ? WHERE id = ?')
+                    ->execute([$status, fb_json_encode($settings), $formId]);
+                $after = fb_visual_canonical_definition($pdo, $formId);
+                fb_visual_sync_availability_draft_already_locked($pdo, $formId, $before, $after, $uid);
+                $pdo->commit();
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw $error;
+            }
             $saved = true;
         } catch (UnexpectedValueException $error) {
             echo '<div class="fba-empty">' . htmlspecialchars($error->getMessage(), ENT_QUOTES) . '</div>';
@@ -67,18 +105,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 
     if ($act === 'save_submission') {
-        $openAtInput = trim((string)($_POST['open_at'] ?? ''));
-        $closeAtInput = trim((string)($_POST['close_at'] ?? ''));
-        $openAtUtc = fb_schedule_local_to_utc($openAtInput);
-        $closeAtUtc = fb_schedule_local_to_utc($closeAtInput);
-        if (($openAtInput !== '' && $openAtUtc === null) || ($closeAtInput !== '' && $closeAtUtc === null)) {
-            echo '<div class="fba-empty">Opening and closing times must be valid date and time values.</div>';
-            return;
-        }
-        if ($openAtUtc !== null && $closeAtUtc !== null && $openAtUtc >= $closeAtUtc) {
-            echo '<div class="fba-empty">The opening time must be before the closing time.</div>';
-            return;
-        }
         $settings['submit_label'] = trim((string)($_POST['submit_label'] ?? 'Submit')) ?: 'Submit';
         $successMessage = $_POST['success_message'] ?? '';
         $settings['success_message'] = is_string($successMessage) ? trim(mb_substr($successMessage, 0, 4000)) : '';
@@ -105,8 +131,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $statuses = array_values(array_unique(array_filter(array_map(static fn(string $v): string => strtolower(trim($v)), explode(',', (string)($_POST['workflow_statuses'] ?? ''))), static fn(string $v): bool => preg_match('/\A[a-z][a-z0-9_-]{0,39}\z/', $v) === 1)));
         $settings['workflow_statuses'] = $statuses ?: fb_default_settings()['workflow_statuses'];
         $settings['min_fill_seconds'] = max(0, min(30, (int)($_POST['min_fill_seconds'] ?? 2)));
-        $settings['open_at_utc'] = $openAtUtc ?? '';
-        $settings['close_at_utc'] = $closeAtUtc ?? '';
         $settings['show_total'] = !empty($_POST['show_total']) ? '1' : '0';
         $settings['total_label'] = trim((string)($_POST['total_label'] ?? 'Total')) ?: 'Total';
         $currencyCode = strtoupper(trim((string)($_POST['currency_code'] ?? 'USD')));
@@ -199,18 +223,29 @@ $allUsers = $pdo->query("SELECT id, name, email, role FROM `users` WHERE is_dele
         <div class="fba-field"><label>Title</label><input type="text" name="title" value="<?= htmlspecialchars($form['title'], ENT_QUOTES) ?>" required></div>
         <div class="fba-field"><label>Slug</label><input type="text" name="slug" value="<?= htmlspecialchars($form['slug'], ENT_QUOTES) ?>"><div class="fba-hint">Shortcode: <span class="fba-code">[form slug=&quot;<?= htmlspecialchars($form['slug'], ENT_QUOTES) ?>&quot;]</span></div></div>
       </div>
-      <div class="fba-row2">
-        <div class="fba-field"><label>Description (shown above the form)</label><input type="text" name="description" value="<?= htmlspecialchars((string)$form['description'], ENT_QUOTES) ?>"></div>
-        <div class="fba-field"><label>Status</label>
-          <select name="status">
-            <?php $statusOptions = $form['status'] === 'archived' ? ['archived' => 'Archived'] : ['draft' => 'Draft (not accepting)', 'active' => 'Active (accepting)', 'archived' => 'Archived']; foreach ($statusOptions as $k => $lbl): ?>
-            <option value="<?= $k ?>" <?= $form['status'] === $k ? 'selected' : '' ?>><?= $lbl ?></option>
+      <div class="fba-field"><label>Description (shown above the form)</label><input type="text" name="description" value="<?= htmlspecialchars((string)$form['description'], ENT_QUOTES) ?>"></div>
+      <button class="fba-btn primary" type="submit">Save general</button>
+    </form>
+  </div>
+
+  <div class="fba-card">
+    <div class="fba-sec"><?= htmlspecialchars((string)__('Form Availability'), ENT_QUOTES) ?></div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES) ?>">
+      <input type="hidden" name="fb_action" value="save_availability">
+      <div class="fba-row3">
+        <div class="fba-field"><label><?= htmlspecialchars((string)__('Status'), ENT_QUOTES) ?></label>
+          <select name="status" <?= $form['status'] === 'archived' ? 'disabled' : '' ?>>
+            <?php $statusOptions = $form['status'] === 'archived' ? ['archived' => __('Archived')] : ['draft' => __('Draft (not accepting)'), 'active' => __('Active (accepting)'), 'closed' => __('Closed (not accepting)'), 'archived' => __('Archived')]; foreach ($statusOptions as $k => $lbl): ?>
+            <option value="<?= $k ?>" <?= $form['status'] === $k ? 'selected' : '' ?>><?= htmlspecialchars((string)$lbl, ENT_QUOTES) ?></option>
             <?php endforeach; ?>
           </select>
-          <?php if ($form['status'] === 'archived'): ?><div class="fba-hint">Reactivate from the Archived forms view before publishing.</div><?php endif; ?>
+          <?php if ($form['status'] === 'archived'): ?><div class="fba-hint"><?= htmlspecialchars((string)__('Reactivate from the Archived forms view before changing availability.'), ENT_QUOTES) ?></div><?php else: ?><div class="fba-hint"><?= htmlspecialchars((string)__('Use Closed to keep the public form visible without accepting submissions.'), ENT_QUOTES) ?></div><?php endif; ?>
         </div>
+        <div class="fba-field"><label id="fb-open-at-label" for="fb-open-at"><?= htmlspecialchars((string)__('Open form at'), ENT_QUOTES) ?></label><div class="fba-input-action"><input id="fb-open-at" type="datetime-local" name="open_at" value="<?= htmlspecialchars(fb_schedule_input_value($settings['open_at_utc']), ENT_QUOTES) ?>" <?= $form['status'] === 'archived' ? 'disabled' : '' ?>><button class="fba-btn sm" type="button" data-fb-clear-input="fb-open-at" aria-controls="fb-open-at" aria-labelledby="fb-open-at-clear fb-open-at-label" <?= $form['status'] === 'archived' ? 'disabled' : '' ?>><span id="fb-open-at-clear"><?= htmlspecialchars((string)__('Clear'), ENT_QUOTES) ?></span></button></div><div class="fba-hint"><?= htmlspecialchars((string)__('Optional. Uses the site timezone.'), ENT_QUOTES) ?></div></div>
+        <div class="fba-field"><label id="fb-close-at-label" for="fb-close-at"><?= htmlspecialchars((string)__('Close form at'), ENT_QUOTES) ?></label><div class="fba-input-action"><input id="fb-close-at" type="datetime-local" name="close_at" value="<?= htmlspecialchars(fb_schedule_input_value($settings['close_at_utc']), ENT_QUOTES) ?>" <?= $form['status'] === 'archived' ? 'disabled' : '' ?>><button class="fba-btn sm" type="button" data-fb-clear-input="fb-close-at" aria-controls="fb-close-at" aria-labelledby="fb-close-at-clear fb-close-at-label" <?= $form['status'] === 'archived' ? 'disabled' : '' ?>><span id="fb-close-at-clear"><?= htmlspecialchars((string)__('Clear'), ENT_QUOTES) ?></span></button></div><div class="fba-hint"><?= htmlspecialchars((string)__('Optional. The form stops accepting submissions at this time.'), ENT_QUOTES) ?></div></div>
       </div>
-      <button class="fba-btn primary" type="submit">Save general</button>
+      <button class="fba-btn primary" type="submit" <?= $form['status'] === 'archived' ? 'disabled' : '' ?>><?= htmlspecialchars((string)__('Save availability'), ENT_QUOTES) ?></button>
     </form>
   </div>
 
@@ -241,12 +276,6 @@ $allUsers = $pdo->query("SELECT id, name, email, role FROM `users` WHERE is_dele
         <div class="fba-field"><label>Reply-to email field</label><select name="reply_to_email_field"><option value="">Default</option><?php foreach ($inputFields as $ef) if ($ef['type'] === 'email'): ?><option value="<?= htmlspecialchars($ef['field_key'], ENT_QUOTES) ?>" <?= $settings['reply_to_email_field'] === $ef['field_key'] ? 'selected' : '' ?>><?= htmlspecialchars($ef['label'], ENT_QUOTES) ?></option><?php endif; ?></select></div>
         <div class="fba-field"><label>Minimum fill time (seconds)</label><input type="number" min="0" max="30" name="min_fill_seconds" value="<?= (int)$settings['min_fill_seconds'] ?>"></div>
       </div>
-      <div class="fba-sec">Availability Schedule</div>
-      <div class="fba-row2">
-        <div class="fba-field"><label>Open date and time</label><input type="datetime-local" name="open_at" value="<?= htmlspecialchars(fb_schedule_input_value($settings['open_at_utc']), ENT_QUOTES) ?>"><div class="fba-hint">Optional. The form stays closed before this time.</div></div>
-        <div class="fba-field"><label>Close date and time</label><input type="datetime-local" name="close_at" value="<?= htmlspecialchars(fb_schedule_input_value($settings['close_at_utc']), ENT_QUOTES) ?>"><div class="fba-hint">Optional. The form closes at this time.</div></div>
-      </div>
-      <div class="fba-hint">Times use the site timezone: <?= htmlspecialchars(function_exists('app_timezone_id') ? app_timezone_id() : date_default_timezone_get(), ENT_QUOTES) ?>. Leave both fields empty to keep the form open whenever its status is Active.</div>
       <div class="fba-field"><label>Workflow statuses (comma-separated)</label><input type="text" name="workflow_statuses" value="<?= htmlspecialchars(implode(',', $settings['workflow_statuses']), ENT_QUOTES) ?>"></div>
       <div class="fba-checks" style="margin:.3rem 0 .8rem">
         <label class="fba-check"><input type="checkbox" name="recaptcha" value="1" <?= $settings['recaptcha'] === '1' ? 'checked' : '' ?>> Enable reCAPTCHA v2 checkbox</label>

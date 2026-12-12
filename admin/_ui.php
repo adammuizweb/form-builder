@@ -73,6 +73,7 @@ function fb_admin_css(): void {
 .fba-badge.read { background: rgba(43 122 74 / .14); color: #2b7a4a; }
 .fba-badge.trash { background: rgba(190 45 45 / .12); color: var(--adam-danger); }
 .fba-badge.active { background: rgba(43 122 74 / .14); color: #2b7a4a; }
+.fba-badge.closed { background: rgba(202 138 4 / .14); color: #946200; }
 .fba-badge.draft { background: rgba(120 120 120 / .15); color: var(--adam-muted); }
 .fba-badge.arch { background: rgba(190 45 45 / .1); color: var(--adam-danger); }
 .fba-flash { border-radius: 10px; padding: .7rem 1rem; margin-bottom: 1rem; font-size: .86rem; font-weight: 600; }
@@ -93,12 +94,15 @@ function fb_admin_css(): void {
 .fba-modal-body { padding: 1.1rem 1.3rem; }
 .fba-field { margin-bottom: 1rem; }
 .fba-field label { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--adam-muted); margin-bottom: .4rem; }
-.fba-field input[type=text], .fba-field input[type=password], .fba-field input[type=email], .fba-field input[type=number], .fba-field input[type=date], .fba-field input[type=search], .fba-field select, .fba-field textarea {
+.fba-field input[type=text], .fba-field input[type=password], .fba-field input[type=email], .fba-field input[type=number], .fba-field input[type=date], .fba-field input[type=datetime-local], .fba-field input[type=search], .fba-field select, .fba-field textarea {
   width: 100%; font: inherit; font-size: .88rem; background: var(--adam-bg); color: var(--adam-text);
   border: 1.5px solid var(--adam-border); border-radius: 9px; padding: .55rem .8rem; outline: none; transition: border-color .2s;
 }
 .fba-field input:focus, .fba-field select:focus, .fba-field textarea:focus { border-color: var(--adam-accent); }
 .fba-field textarea { min-height: 90px; resize: vertical; font-family: ui-monospace, monospace; font-size: .8rem; }
+.fba-input-action { display: flex; align-items: stretch; gap: .45rem; }
+.fba-input-action > input { min-width: 0; flex: 1 1 auto; }
+.fba-input-action > .fba-btn { flex: 0 0 auto; }
 .fba-hint { font-size: .74rem; color: var(--adam-muted); margin-top: .3rem; }
 .fba-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
 .fba-row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .8rem; }
@@ -290,6 +294,21 @@ function fb_admin_css(): void {
 </style>
 <script>
 (function () {
+  if (!window.FormBuilderClearInputBound) {
+    window.FormBuilderClearInputBound = true;
+    document.addEventListener('click', function (event) {
+      var source = event.target;
+      if (!(source instanceof Element)) return;
+      var button = source.closest('[data-fb-clear-input]');
+      if (!(button instanceof HTMLButtonElement)) return;
+      var input = document.getElementById(button.getAttribute('data-fb-clear-input') || '');
+      if (!(input instanceof HTMLInputElement) || input.form !== button.form) return;
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.focus();
+    });
+  }
   if (window.FormBuilderConfirm) return;
   var bypassedForms = new WeakSet();
   var confirmationQueue = Promise.resolve();
